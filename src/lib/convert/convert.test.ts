@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import JSZip from 'jszip';
-import { splitMarkdownIntoSections } from './sectionSplitter';
+import { splitMarkdownIntoSections, splitOversizedSections } from './sectionSplitter';
 import { sanitizeAndConvertHtml } from './htmlToMarkdown';
 import { convertEpubFile, resolveZipPath } from './convertEpub';
 import { buildMarkdownFromPdfPages } from './convertPdf';
@@ -110,5 +110,19 @@ describe('document converters', () => {
     );
     expect(scanned.warnings.length).toBeGreaterThan(0);
     expect(scanned.sections[0]!.markdown).toContain('Original');
+  });
+
+  it('splits oversized sections between paragraphs without losing text or breaking code', () => {
+    const paragraph = 'word '.repeat(20).trim();
+    const code = `\`\`\`\n${'const a = 1;\n\n'.repeat(12)}\`\`\``;
+    const markdown = [paragraph, paragraph, code, paragraph, 'x'.repeat(900)].join('\n\n');
+    const parts = splitOversizedSections([{ title: 'Long', markdown }], 150);
+
+    expect(parts.length).toBeGreaterThan(2);
+    expect(parts.slice(0, 2).map((p) => p.title)).toEqual(['Long', 'Long (2)']);
+    expect(parts.every((p) => p.markdown.length <= 300)).toBe(true);
+    expect(parts.some((p) => p.markdown.includes(code))).toBe(true);
+    const compact = (text: string) => text.replace(/\s/g, '');
+    expect(compact(parts.map((p) => p.markdown).join(''))).toBe(compact(markdown));
   });
 });

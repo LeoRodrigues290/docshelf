@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   createAnnotation,
   createDocWithContent,
+  deleteAnnotation,
   listAnnotationsByDoc,
 } from '@/lib/db/repositories';
 import { resetDBForTests } from '@/lib/db/schema';
@@ -48,6 +49,31 @@ describe('annotations export/import JSON', () => {
     const stored = await listAnnotationsByDoc(doc.id);
     expect(stored).toHaveLength(2);
     expect(stored.find((a) => a.id === ann.id)?.note).toBe('Edited in export');
+  });
+
+  it('restores a deleted annotation under a new id', async () => {
+    const doc = await createDocWithContent({
+      folderId: null,
+      title: 'Notes',
+      sourceType: 'md',
+      originalName: 'notes.md',
+      originalSize: 10,
+      sections: [{ title: 'Notes', markdown: 'Some text.' }],
+    });
+    const deleted = await createAnnotation({
+      docId: doc.id,
+      sectionId: doc.sections[0]!.id,
+      anchor: { start: 0, end: 4, quote: 'Some', prefix: '', suffix: ' text.' },
+      note: 'Bring me back',
+      color: 'green',
+    });
+    const backup = JSON.stringify(await exportAnnotationsPayload());
+    await deleteAnnotation(deleted.id);
+
+    expect(await importAnnotationsPayload(backup)).toEqual({ imported: 1, updated: 0, skipped: 0 });
+    const [restored] = await listAnnotationsByDoc(doc.id);
+    expect(restored?.note).toBe('Bring me back');
+    expect(restored?.id).not.toBe(deleted.id);
   });
 
   it('rejects malformed payloads and skips invalid entries safely', async () => {
