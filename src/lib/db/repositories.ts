@@ -1,5 +1,8 @@
+import type { IDBPTransaction, StoreNames } from 'idb';
+import { originalBlobKey } from './blobKeys';
+import { notifyLocalChange } from './changes';
 import { createId, sanitizeName } from './id';
-import { getDB } from './schema';
+import { getDB, type DocShelfDB } from './schema';
 import type {
   Annotation,
   AnnotationStatus,
@@ -34,6 +37,36 @@ function makeOutbox(
   };
 }
 
+type LibraryStore = StoreNames<DocShelfDB>;
+export type LibraryTransaction = IDBPTransaction<DocShelfDB, LibraryStore[], 'readwrite'>;
+
+const LIBRARY_STORES: LibraryStore[] = [
+  'folders',
+  'docs',
+  'sections',
+  'annotations',
+  'progress',
+  'blobs',
+  'outbox',
+  'meta',
+];
+
+export async function openLibraryTransaction(): Promise<LibraryTransaction> {
+  const db = await getDB();
+  return db.transaction(LIBRARY_STORES, 'readwrite');
+}
+
+// Last-write-wins needs every edit to be newer than the version it replaces, even when that
+// version came from a device whose clock runs ahead.
+function nextTimestamp(previous = 0): number {
+  return Math.max(Date.now(), previous + 1);
+}
+
+async function commitLocalChange(tx: { done: Promise<void> }): Promise<void> {
+  await tx.done;
+  notifyLocalChange();
+}
+
 export async function listAllFolders(includeDeleted = false): Promise<Folder[]> {
   const db = await getDB();
   const all = await db.getAll('folders');
@@ -41,9 +74,17 @@ export async function listAllFolders(includeDeleted = false): Promise<Folder[]> 
   return filtered.sort((a, b) => a.name.localeCompare(b.name));
 }
 
+// IndexedDB does not index null keys, so the root is read in full. It also adopts items whose
+// parent was deleted on another device, which would otherwise be unreachable.
 export async function listFolders(parentId: string | null): Promise<Folder[]> {
-  const all = await listAllFolders();
-  return all.filter((f) => f.parentId === parentId);
+  if (parentId === null) {
+    const all = await listAllFolders();
+    const liveIds = new Set(all.map((f) => f.id));
+    return all.filter((f) => f.parentId === null || !liveIds.has(f.parentId));
+  }
+  const db = await getDB();
+  const children = await db.getAllFromIndex('folders', 'by-parent', parentId);
+  return children.filter((f) => !f.deletedAt).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function getFolder(id: string): Promise<Folder | undefined> {
@@ -83,7 +124,7 @@ export async function createFolder(name: string, parentId: string | null = null)
   const tx = db.transaction(['folders', 'outbox'], 'readwrite');
   await tx.objectStore('folders').put(folder);
   await tx.objectStore('outbox').put(makeOutbox('folder', folder.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return folder;
 }
 
@@ -91,7 +132,7 @@ export async function renameFolder(id: string, name: string): Promise<Folder> {
   const db = await getDB();
   const existing = await db.get('folders', id);
   if (!existing || existing.deletedAt) throw new Error('Folder not found');
-  const now = Date.now();
+  const now = nextTimestamp(existing.updatedAt);
   const updated: Folder = {
     ...existing,
     name: sanitizeName(name, existing.name),
@@ -100,7 +141,7 @@ export async function renameFolder(id: string, name: string): Promise<Folder> {
   const tx = db.transaction(['folders', 'outbox'], 'readwrite');
   await tx.objectStore('folders').put(updated);
   await tx.objectStore('outbox').put(makeOutbox('folder', updated.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return updated;
 }
 
@@ -128,65 +169,42 @@ export async function moveFolder(id: string, targetParentId: string | null): Pro
   }
 
   const db = await getDB();
-  const now = Date.now();
+  const now = nextTimestamp(existing.updatedAt);
   const updated: Folder = { ...existing, parentId: targetParentId, updatedAt: now };
   const tx = db.transaction(['folders', 'outbox'], 'readwrite');
   await tx.objectStore('folders').put(updated);
   await tx.objectStore('outbox').put(makeOutbox('folder', updated.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return updated;
 }
 
 export async function deleteFolder(id: string): Promise<void> {
-  const db = await getDB();
-  const allFolders = await db.getAll('folders');
-  const allDocs = await db.getAll('docs');
-  const allAnnotations = await db.getAll('annotations');
+  const tx = await openLibraryTransaction();
+  const folders = await tx.objectStore('folders').getAll();
 
-  const toDeleteFolders = new Set<string>([id]);
+  const doomed = new Set<string>([id]);
   let expanded = true;
   while (expanded) {
     expanded = false;
-    for (const f of allFolders) {
-      if (
-        !f.deletedAt &&
-        f.parentId &&
-        toDeleteFolders.has(f.parentId) &&
-        !toDeleteFolders.has(f.id)
-      ) {
-        toDeleteFolders.add(f.id);
+    for (const f of folders) {
+      if (!f.deletedAt && f.parentId && doomed.has(f.parentId) && !doomed.has(f.id)) {
+        doomed.add(f.id);
         expanded = true;
       }
     }
   }
 
-  const toDeleteDocIds = new Set<string>();
-  const now = Date.now();
-  const tx = db.transaction(['folders', 'docs', 'annotations', 'outbox'], 'readwrite');
-
-  for (const f of allFolders) {
-    if (toDeleteFolders.has(f.id) && !f.deletedAt) {
-      await tx.objectStore('folders').put({ ...f, deletedAt: now, updatedAt: now });
-      await tx.objectStore('outbox').put(makeOutbox('folder', f.id, 'delete', now));
+  for (const folder of folders) {
+    if (!doomed.has(folder.id) || folder.deletedAt) continue;
+    const now = nextTimestamp(folder.updatedAt);
+    await tx.objectStore('folders').put({ ...folder, deletedAt: now, updatedAt: now });
+    await tx.objectStore('outbox').put(makeOutbox('folder', folder.id, 'delete', now));
+    for (const doc of await tx.objectStore('docs').index('by-folder').getAll(folder.id)) {
+      if (!doc.deletedAt) await softDeleteDoc(tx, doc);
     }
   }
 
-  for (const d of allDocs) {
-    if (!d.deletedAt && d.folderId && toDeleteFolders.has(d.folderId)) {
-      toDeleteDocIds.add(d.id);
-      await tx.objectStore('docs').put({ ...d, deletedAt: now, updatedAt: now });
-      await tx.objectStore('outbox').put(makeOutbox('doc', d.id, 'delete', now));
-    }
-  }
-
-  for (const a of allAnnotations) {
-    if (!a.deletedAt && toDeleteDocIds.has(a.docId)) {
-      await tx.objectStore('annotations').put({ ...a, deletedAt: now, updatedAt: now });
-      await tx.objectStore('outbox').put(makeOutbox('annotation', a.id, 'delete', now));
-    }
-  }
-
-  await tx.done;
+  await commitLocalChange(tx);
 }
 
 export async function listAllDocs(includeDeleted = false): Promise<Doc[]> {
@@ -197,8 +215,14 @@ export async function listAllDocs(includeDeleted = false): Promise<Doc[]> {
 }
 
 export async function listDocs(folderId: string | null): Promise<Doc[]> {
-  const all = await listAllDocs();
-  return all.filter((d) => d.folderId === folderId);
+  if (folderId === null) {
+    const [all, folders] = await Promise.all([listAllDocs(), listAllFolders()]);
+    const liveIds = new Set(folders.map((f) => f.id));
+    return all.filter((d) => d.folderId === null || !liveIds.has(d.folderId));
+  }
+  const db = await getDB();
+  const docs = await db.getAllFromIndex('docs', 'by-folder', folderId);
+  return docs.filter((d) => !d.deletedAt).sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function getDoc(id: string): Promise<Doc | undefined> {
@@ -261,8 +285,7 @@ export async function createDocWithContent(input: CreateDocInput): Promise<Doc> 
   }
 
   if (input.originalBlob) {
-    const ext = input.sourceType;
-    const key = `originals/${docId}.${ext}`;
+    const key = originalBlobKey(doc);
     const entry: StoredBlob = {
       key,
       docId,
@@ -292,7 +315,7 @@ export async function createDocWithContent(input: CreateDocInput): Promise<Doc> 
     }
   }
 
-  await tx.done;
+  await commitLocalChange(tx);
   return doc;
 }
 
@@ -300,7 +323,7 @@ export async function renameDoc(id: string, title: string): Promise<Doc> {
   const db = await getDB();
   const existing = await db.get('docs', id);
   if (!existing || existing.deletedAt) throw new Error('Document not found');
-  const now = Date.now();
+  const now = nextTimestamp(existing.updatedAt);
   const updated: Doc = {
     ...existing,
     title: sanitizeName(title, existing.title),
@@ -309,7 +332,7 @@ export async function renameDoc(id: string, title: string): Promise<Doc> {
   const tx = db.transaction(['docs', 'outbox'], 'readwrite');
   await tx.objectStore('docs').put(updated);
   await tx.objectStore('outbox').put(makeOutbox('doc', updated.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return updated;
 }
 
@@ -321,33 +344,49 @@ export async function moveDoc(id: string, folderId: string | null): Promise<Doc>
     const target = await db.get('folders', folderId);
     if (!target || target.deletedAt) throw new Error('Target folder not found');
   }
-  const now = Date.now();
+  const now = nextTimestamp(existing.updatedAt);
   const updated: Doc = { ...existing, folderId, updatedAt: now };
   const tx = db.transaction(['docs', 'outbox'], 'readwrite');
   await tx.objectStore('docs').put(updated);
   await tx.objectStore('outbox').put(makeOutbox('doc', updated.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return updated;
 }
 
 export async function deleteDoc(id: string): Promise<void> {
-  const db = await getDB();
-  const existing = await db.get('docs', id);
-  if (!existing || existing.deletedAt) return;
-  const now = Date.now();
-  const annotations = await db.getAllFromIndex('annotations', 'by-doc', id);
+  const tx = await openLibraryTransaction();
+  const doc = await tx.objectStore('docs').get(id);
+  if (doc && !doc.deletedAt) await softDeleteDoc(tx, doc);
+  await commitLocalChange(tx);
+}
 
-  const tx = db.transaction(['docs', 'annotations', 'outbox'], 'readwrite');
-  await tx.objectStore('docs').put({ ...existing, deletedAt: now, updatedAt: now });
-  await tx.objectStore('outbox').put(makeOutbox('doc', id, 'delete', now));
+async function softDeleteDoc(tx: LibraryTransaction, doc: Doc): Promise<void> {
+  const now = nextTimestamp(doc.updatedAt);
+  await tx.objectStore('docs').put({ ...doc, sections: [], deletedAt: now, updatedAt: now });
+  await tx.objectStore('outbox').put(makeOutbox('doc', doc.id, 'delete', now));
 
-  for (const a of annotations) {
-    if (!a.deletedAt) {
-      await tx.objectStore('annotations').put({ ...a, deletedAt: now, updatedAt: now });
-      await tx.objectStore('outbox').put(makeOutbox('annotation', a.id, 'delete', now));
+  for (const ann of await tx.objectStore('annotations').index('by-doc').getAll(doc.id)) {
+    if (ann.deletedAt) continue;
+    const deletedAt = nextTimestamp(ann.updatedAt);
+    await tx.objectStore('annotations').put({ ...ann, deletedAt, updatedAt: deletedAt });
+    await tx.objectStore('outbox').put(makeOutbox('annotation', ann.id, 'delete', deletedAt));
+  }
+  await purgeDocContent(tx, doc.id);
+}
+
+// Frees the storage held by a deleted document. The tombstone in `docs` is what propagates the
+// deletion; the server drops its own copies when it receives it.
+export async function purgeDocContent(tx: LibraryTransaction, docId: string): Promise<void> {
+  const outbox = tx.objectStore('outbox');
+  for (const store of ['sections', 'blobs'] as const) {
+    const entity = store === 'sections' ? 'section' : 'blob';
+    for (const key of await tx.objectStore(store).index('by-doc').getAllKeys(docId)) {
+      await tx.objectStore(store).delete(key);
+      await outbox.delete(`${entity}:${key}`);
     }
   }
-  await tx.done;
+  await tx.objectStore('progress').delete(docId);
+  await outbox.delete(`progress:${docId}`);
 }
 
 export async function getDocSections(docId: string): Promise<Section[]> {
@@ -368,7 +407,7 @@ export async function saveSectionMarkdown(
   if (!doc || doc.deletedAt || !existing || existing.docId !== docId) {
     throw new Error('Section not found');
   }
-  const now = Date.now();
+  const now = nextTimestamp(Math.max(doc.updatedAt, existing.updatedAt));
   const updatedSection: Section = { ...existing, markdown, updatedAt: now };
   const updatedSectionsMeta = title
     ? doc.sections.map((s) =>
@@ -387,7 +426,7 @@ export async function saveSectionMarkdown(
   await tx.objectStore('docs').put(updatedDoc);
   await tx.objectStore('outbox').put(makeOutbox('section', sectionId, 'upsert', now));
   await tx.objectStore('outbox').put(makeOutbox('doc', docId, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return { doc: updatedDoc, section: updatedSection };
 }
 
@@ -396,14 +435,9 @@ export async function getBlob(key: string): Promise<StoredBlob | undefined> {
   return db.get('blobs', key);
 }
 
-export async function getOriginalBlob(doc: Doc): Promise<StoredBlob | undefined> {
-  return getBlob(`originals/${doc.id}.${doc.sourceType}`);
-}
-
-export async function listDocAssets(docId: string): Promise<StoredBlob[]> {
+export async function putBlob(entry: StoredBlob): Promise<void> {
   const db = await getDB();
-  const all = await db.getAllFromIndex('blobs', 'by-doc', docId);
-  return all.filter((b) => b.kind === 'asset');
+  await db.put('blobs', entry);
 }
 
 export async function listAnnotationsByDoc(docId: string): Promise<Annotation[]> {
@@ -449,7 +483,7 @@ export async function createAnnotation(input: CreateAnnotationInput): Promise<An
   const tx = db.transaction(['annotations', 'outbox'], 'readwrite');
   await tx.objectStore('annotations').put(annotation);
   await tx.objectStore('outbox').put(makeOutbox('annotation', annotation.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return annotation;
 }
 
@@ -463,7 +497,7 @@ export async function updateAnnotation(
   if (patch.color && !VALID_COLORS.has(patch.color)) {
     throw new Error('Invalid highlight color');
   }
-  const now = Date.now();
+  const now = nextTimestamp(existing.updatedAt);
   const updated: Annotation = {
     ...existing,
     ...patch,
@@ -473,32 +507,31 @@ export async function updateAnnotation(
   const tx = db.transaction(['annotations', 'outbox'], 'readwrite');
   await tx.objectStore('annotations').put(updated);
   await tx.objectStore('outbox').put(makeOutbox('annotation', updated.id, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return updated;
 }
 
 export async function bulkUpdateAnnotations(annotations: Annotation[]): Promise<void> {
   if (annotations.length === 0) return;
   const db = await getDB();
-  const now = Date.now();
   const tx = db.transaction(['annotations', 'outbox'], 'readwrite');
   for (const a of annotations) {
-    const updated = { ...a, updatedAt: now };
-    await tx.objectStore('annotations').put(updated);
-    await tx.objectStore('outbox').put(makeOutbox('annotation', updated.id, 'upsert', now));
+    const now = nextTimestamp(a.updatedAt);
+    await tx.objectStore('annotations').put({ ...a, updatedAt: now });
+    await tx.objectStore('outbox').put(makeOutbox('annotation', a.id, 'upsert', now));
   }
-  await tx.done;
+  await commitLocalChange(tx);
 }
 
 export async function deleteAnnotation(id: string): Promise<void> {
   const db = await getDB();
   const existing = await db.get('annotations', id);
   if (!existing || existing.deletedAt) return;
-  const now = Date.now();
+  const now = nextTimestamp(existing.updatedAt);
   const tx = db.transaction(['annotations', 'outbox'], 'readwrite');
   await tx.objectStore('annotations').put({ ...existing, deletedAt: now, updatedAt: now });
   await tx.objectStore('outbox').put(makeOutbox('annotation', id, 'delete', now));
-  await tx.done;
+  await commitLocalChange(tx);
 }
 
 export async function getProgress(docId: string): Promise<ReadingProgress | undefined> {
@@ -512,7 +545,8 @@ export async function saveProgress(
   offset: number,
 ): Promise<ReadingProgress> {
   const db = await getDB();
-  const now = Date.now();
+  const existing = await db.get('progress', docId);
+  const now = nextTimestamp(existing?.updatedAt);
   const record: ReadingProgress = {
     docId,
     sectionId,
@@ -522,7 +556,7 @@ export async function saveProgress(
   const tx = db.transaction(['progress', 'outbox'], 'readwrite');
   await tx.objectStore('progress').put(record);
   await tx.objectStore('outbox').put(makeOutbox('progress', docId, 'upsert', now));
-  await tx.done;
+  await commitLocalChange(tx);
   return record;
 }
 
@@ -531,12 +565,14 @@ export async function listOutbox(): Promise<OutboxEntry[]> {
   return db.getAllFromIndex('outbox', 'by-timestamp');
 }
 
-export async function clearOutbox(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
+// Entries touched again after they were read stay queued for the next sync.
+export async function acknowledgeOutbox(sent: OutboxEntry[]): Promise<void> {
+  if (sent.length === 0) return;
   const db = await getDB();
   const tx = db.transaction('outbox', 'readwrite');
-  for (const id of ids) {
-    await tx.objectStore('outbox').delete(id);
+  for (const entry of sent) {
+    const current = await tx.store.get(entry.id);
+    if (current && current.timestamp <= entry.timestamp) await tx.store.delete(entry.id);
   }
   await tx.done;
 }

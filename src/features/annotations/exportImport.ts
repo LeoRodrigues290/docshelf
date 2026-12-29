@@ -26,6 +26,7 @@ export interface AnnotationExportPayload {
 }
 
 const VALID_COLORS = new Set<HighlightColor>(['yellow', 'green', 'blue', 'pink']);
+const VALID_ID = /^[\w-]{1,64}$/;
 const MAX_IMPORT_ITEMS = 50_000;
 
 export async function exportAnnotationsPayload(): Promise<AnnotationExportPayload> {
@@ -74,7 +75,7 @@ export async function importAnnotationsPayload(
   }
 
   const [existingAnnotations, existingDocs] = await Promise.all([
-    listAllAnnotations(),
+    listAllAnnotations(true),
     listAllDocs(),
   ]);
   const existingById = new Map(existingAnnotations.map((a) => [a.id, a]));
@@ -90,7 +91,8 @@ export async function importAnnotationsPayload(
       continue;
     }
     const item = rawItem as Record<string, unknown>;
-    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : null;
+    const id = typeof item.id === 'string' && VALID_ID.test(item.id) ? item.id : null;
+    const existing = id ? existingById.get(id) : undefined;
     const docId = typeof item.docId === 'string' ? item.docId : null;
     const sectionId = typeof item.sectionId === 'string' ? item.sectionId : null;
     const note = typeof item.note === 'string' ? item.note : '';
@@ -120,12 +122,13 @@ export async function importAnnotationsPayload(
       suffix: typeof anchorRaw.suffix === 'string' ? anchorRaw.suffix.slice(0, 64) : '',
     };
 
-    if (id && existingById.has(id)) {
-      await updateAnnotation(id, { note, color, anchor });
+    if (existing && !existing.deletedAt) {
+      await updateAnnotation(existing.id, { note, color, anchor });
       updated++;
     } else {
       await createAnnotation({
-        id: id ?? undefined,
+        // Deletions are final across devices, so a deleted annotation returns under a new id.
+        id: existing ? undefined : (id ?? undefined),
         docId,
         sectionId,
         anchor,

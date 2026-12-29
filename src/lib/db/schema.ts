@@ -116,11 +116,13 @@ export function getDB(): Promise<IDBPDatabase<DocShelfDB>> {
   return dbPromise;
 }
 
+export async function closeDB(): Promise<void> {
+  const db = await dbPromise;
+  db?.close();
+  dbPromise = null;
+}
+
 export async function resetDBForTests(): Promise<void> {
-  if (dbPromise) {
-    const db = await dbPromise;
-    db.close();
-    dbPromise = null;
-  }
+  await closeDB();
   await deleteDB(DB_NAME);
 }

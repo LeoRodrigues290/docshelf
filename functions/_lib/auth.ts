@@ -10,125 +10,102 @@ interface JwtPayload {
   iss?: string;
   exp?: number;
   nbf?: number;
-  email?: string;
 }
 
-interface JwkKey extends JsonWebKey {
+interface AccessKey extends JsonWebKey {
   kid?: string;
 }
 
-let cachedCerts: { domain: string; fetchedAt: number; keys: JwkKey[] } | null = null;
-const CERT_CACHE_TTL_MS = 10 * 60 * 1000;
+export type AuthResult = { ok: true } | { ok: false; status: number; reason: string };
 
-function base64UrlToBytes(input: string): Uint8Array {
-  const padded =
-    input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
-  const bin = atob(padded);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
+const KEY_CACHE_TTL_MS = 10 * 60 * 1000;
+const KEY_REFRESH_COOLDOWN_MS = 30 * 1000;
+const CLOCK_SKEW_SECONDS = 60;
+const SIGNATURE_ALGORITHM = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+
+let keyCache: { domain: string; fetchedAt: number; keys: AccessKey[] } | null = null;
+
+function reject(status: number, reason: string): AuthResult {
+  return { ok: false, status, reason };
 }
 
-async function fetchAccessKeys(teamDomain: string): Promise<JwkKey[]> {
-  const now = Date.now();
-  if (
-    cachedCerts &&
-    cachedCerts.domain === teamDomain &&
-    now - cachedCerts.fetchedAt < CERT_CACHE_TTL_MS
-  ) {
-    return cachedCerts.keys;
-  }
-  const cleanDomain = teamDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-  const res = await fetch(`https://${cleanDomain}/cdn-cgi/access/certs`);
-  if (!res.ok) throw new Error('Failed to fetch Cloudflare Access JWKS');
-  const data = (await res.json()) as { keys?: JwkKey[] };
-  const keys = Array.isArray(data.keys) ? data.keys : [];
-  cachedCerts = { domain: teamDomain, fetchedAt: now, keys };
-  return keys;
+function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> {
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
+  return Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0));
 }
 
-export async function verifyAccessRequest(
-  request: Request,
-  env: Env,
-): Promise<{ ok: true; subject: string } | { ok: false; status: number; reason: string }> {
-  const url = new URL(request.url);
-  const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
+function decodeJson<T>(input: string): T {
+  return JSON.parse(new TextDecoder().decode(decodeBase64Url(input))) as T;
+}
 
-  if (env.ALLOW_DEV_BYPASS === 'true' && isLocalhost) {
-    return { ok: true, subject: 'local-dev' };
+async function refreshKeys(domain: string): Promise<AccessKey[]> {
+  const res = await fetch(`https://${domain}/cdn-cgi/access/certs`);
+  if (!res.ok) throw new Error(`Access keys request failed (${res.status})`);
+  const { keys } = (await res.json()) as { keys?: AccessKey[] };
+  keyCache = { domain, fetchedAt: Date.now(), keys: Array.isArray(keys) ? keys : [] };
+  return keyCache.keys;
+}
+
+async function findSigningKey(domain: string, kid: string): Promise<AccessKey | undefined> {
+  const cached = keyCache?.domain === domain ? keyCache : null;
+  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
+  if (cached && age < KEY_CACHE_TTL_MS) {
+    const key = cached.keys.find((k) => k.kid === kid);
+    // An unknown key usually means Access rotated them. The cooldown keeps forged tokens from
+    // turning every request into an outbound fetch.
+    if (key || age < KEY_REFRESH_COOLDOWN_MS) return key;
   }
+  return (await refreshKeys(domain)).find((k) => k.kid === kid);
+}
 
-  const jwt = request.headers.get('Cf-Access-Jwt-Assertion');
-  if (!jwt) {
-    return { ok: false, status: 401, reason: 'Missing Cloudflare Access token' };
-  }
+function isLocalRequest(request: Request): boolean {
+  const { hostname } = new URL(request.url);
+  return hostname === 'localhost' || hostname === '127.0.0.1';
+}
 
+export async function verifyAccessRequest(request: Request, env: Env): Promise<AuthResult> {
+  if (env.ALLOW_DEV_BYPASS === 'true' && isLocalRequest(request)) return { ok: true };
+
+  const token = request.headers.get('Cf-Access-Jwt-Assertion');
+  if (!token) return reject(401, 'Missing Cloudflare Access token');
   if (!env.ACCESS_TEAM_DOMAIN || !env.ACCESS_AUD) {
-    return { ok: false, status: 500, reason: 'Cloudflare Access is not configured' };
+    return reject(500, 'Cloudflare Access is not configured');
   }
 
-  const parts = jwt.split('.');
-  if (parts.length !== 3) {
-    return { ok: false, status: 401, reason: 'Malformed token' };
+  const [headerPart, payloadPart, signaturePart, ...extra] = token.split('.');
+  if (!headerPart || !payloadPart || !signaturePart || extra.length > 0) {
+    return reject(401, 'Malformed token');
   }
 
   try {
-    const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
-    const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(headerB64))) as JwtHeader;
-    const payload = JSON.parse(
-      new TextDecoder().decode(base64UrlToBytes(payloadB64)),
-    ) as JwtPayload;
+    const header = decodeJson<JwtHeader>(headerPart);
+    const payload = decodeJson<JwtPayload>(payloadPart);
+    if (header.alg !== 'RS256' || !header.kid) return reject(401, 'Unsupported token algorithm');
 
-    if (header.alg !== 'RS256' || !header.kid) {
-      return { ok: false, status: 401, reason: 'Unsupported token algorithm' };
+    const now = Math.floor(Date.now() / 1000);
+    if (typeof payload.exp !== 'number' || payload.exp <= now) return reject(401, 'Token expired');
+    if (typeof payload.nbf === 'number' && payload.nbf > now + CLOCK_SKEW_SECONDS) {
+      return reject(401, 'Token not yet valid');
     }
 
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
-      return { ok: false, status: 401, reason: 'Token expired' };
-    }
-    if (typeof payload.nbf === 'number' && payload.nbf > nowSec + 60) {
-      return { ok: false, status: 401, reason: 'Token not yet valid' };
-    }
+    const audiences = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (!audiences.includes(env.ACCESS_AUD)) return reject(403, 'Invalid audience');
 
-    const audList = Array.isArray(payload.aud) ? payload.aud : payload.aud ? [payload.aud] : [];
-    if (!audList.includes(env.ACCESS_AUD)) {
-      return { ok: false, status: 403, reason: 'Invalid audience' };
-    }
+    const domain = env.ACCESS_TEAM_DOMAIN.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    if (payload.iss !== `https://${domain}`) return reject(403, 'Invalid issuer');
 
-    const cleanDomain = env.ACCESS_TEAM_DOMAIN.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-    if (payload.iss !== `https://${cleanDomain}`) {
-      return { ok: false, status: 403, reason: 'Invalid issuer' };
-    }
+    const jwk = await findSigningKey(domain, header.kid);
+    if (!jwk) return reject(401, 'Unknown signing key');
 
-    const keys = await fetchAccessKeys(cleanDomain);
-    const jwk = keys.find((k) => k.kid === header.kid);
-    if (!jwk) {
-      return { ok: false, status: 401, reason: 'Unknown signing key' };
-    }
-
-    const cryptoKey = await crypto.subtle.importKey(
-      'jwk',
-      jwk,
-      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-      false,
-      ['verify'],
+    const key = await crypto.subtle.importKey('jwk', jwk, SIGNATURE_ALGORITHM, false, ['verify']);
+    const isValid = await crypto.subtle.verify(
+      SIGNATURE_ALGORITHM,
+      key,
+      decodeBase64Url(signaturePart),
+      new TextEncoder().encode(`${headerPart}.${payloadPart}`),
     );
-    const data = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-    const signature = base64UrlToBytes(sigB64);
-    const valid = await crypto.subtle.verify(
-      'RSASSA-PKCS1-v1_5',
-      cryptoKey,
-      signature.slice(),
-      data,
-    );
-
-    if (!valid) {
-      return { ok: false, status: 401, reason: 'Invalid token signature' };
-    }
-
-    return { ok: true, subject: payload.email ?? 'authenticated' };
+    return isValid ? { ok: true } : reject(401, 'Invalid token signature');
   } catch {
-    return { ok: false, status: 401, reason: 'Token verification failed' };
+    return reject(401, 'Token verification failed');
   }
 }

@@ -1,5 +1,7 @@
-import { verifyAccessRequest } from '../_lib/auth';
-import { jsonResponse, type Env } from '../_lib/env';
+import { deleteDocBlobs } from '../_lib/blobKeys';
+import type { Env } from '../_lib/env';
+import { errorResponse, jsonResponse } from '../_lib/http';
+import { parseSyncPayload, type SyncPayload } from '../_lib/syncPayload';
 
 interface FolderRow {
   id: string;
@@ -8,6 +10,7 @@ interface FolderRow {
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+  rev: number;
 }
 
 interface DocRow {
@@ -23,6 +26,7 @@ interface DocRow {
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+  rev: number;
 }
 
 interface SectionRow {
@@ -31,6 +35,7 @@ interface SectionRow {
   section_order: number;
   markdown: string;
   updated_at: number;
+  rev: number;
 }
 
 interface AnnotationRow {
@@ -44,6 +49,7 @@ interface AnnotationRow {
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
+  rev: number;
 }
 
 interface ProgressRow {
@@ -51,297 +57,335 @@ interface ProgressRow {
   section_id: string;
   offset: number;
   updated_at: number;
+  rev: number;
 }
 
-const VALID_SOURCE_TYPES = new Set(['md', 'pdf', 'docx', 'epub']);
-const VALID_COLORS = new Set(['yellow', 'green', 'blue', 'pink']);
-const VALID_STATUSES = new Set(['anchored', 'orphaned']);
-const MAX_BATCH_SIZE = 500;
+const MAX_BODY_BYTES = 5 * 1024 * 1024;
+const MAX_RECORDS = 500;
+const PAGE_ROWS = 500;
+const PAGE_MARKDOWN_BYTES = 512 * 1024;
 
-function isFiniteNum(v: unknown): v is number {
-  return typeof v === 'number' && Number.isFinite(v);
+function parseStoredJson<T>(json: string, fallback: T): T {
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return fallback;
+  }
 }
 
+function withDeletedAt(deletedAt: number | null): { deletedAt?: number } {
+  return deletedAt === null ? {} : { deletedAt };
+}
+
+function toFolder(r: FolderRow) {
+  return {
+    id: r.id,
+    parentId: r.parent_id,
+    name: r.name,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...withDeletedAt(r.deleted_at),
+  };
+}
+
+function toDoc(r: DocRow) {
+  return {
+    id: r.id,
+    folderId: r.folder_id,
+    title: r.title,
+    sourceType: r.source_type,
+    originalName: r.original_name,
+    originalSize: r.original_size,
+    contentVersion: r.content_version,
+    sections: parseStoredJson<unknown[]>(r.sections_json, []),
+    hasOriginal: Boolean(r.has_original),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...withDeletedAt(r.deleted_at),
+  };
+}
+
+function toSection(r: SectionRow) {
+  return {
+    id: r.id,
+    docId: r.doc_id,
+    order: r.section_order,
+    markdown: r.markdown,
+    updatedAt: r.updated_at,
+  };
+}
+
+function toAnnotation(r: AnnotationRow) {
+  return {
+    id: r.id,
+    docId: r.doc_id,
+    sectionId: r.section_id,
+    anchor: parseStoredJson(r.anchor_json, { start: 0, end: 0, quote: '', prefix: '', suffix: '' }),
+    note: r.note,
+    color: r.color,
+    status: r.status,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    ...withDeletedAt(r.deleted_at),
+  };
+}
+
+function toProgress(r: ProgressRow) {
+  return {
+    docId: r.doc_id,
+    sectionId: r.section_id,
+    offset: r.offset,
+    updatedAt: r.updated_at,
+  };
+}
+
+function lastRevWithinBudget(sizes: { rev: number; bytes: number }[]): number {
+  let bytes = 0;
+  let last = 0;
+  for (const row of sizes) {
+    bytes += row.bytes;
+    if (last > 0 && bytes > PAGE_MARKDOWN_BYTES) return last;
+    last = row.rev;
+  }
+  return sizes.length < PAGE_ROWS ? Infinity : last;
+}
+
+function lastRevOfFullPage(rows: { rev: number }[]): number {
+  return rows.length < PAGE_ROWS ? Infinity : rows[rows.length - 1]!.rev;
+}
+
+// Returns everything after `since` in revision order, one bounded page at a time.
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
-  const auth = await verifyAccessRequest(request, env);
-  if (!auth.ok) return jsonResponse({ error: auth.reason }, auth.status);
-  if (!env.DB) return jsonResponse({ error: 'D1 database binding not configured' }, 503);
+  const db = env.DB;
+  if (!db) return errorResponse('D1 database binding not configured', 503);
 
-  const url = new URL(request.url);
-  const sinceRaw = Number(url.searchParams.get('since') ?? '0');
-  const since = Number.isFinite(sinceRaw) && sinceRaw >= 0 ? Math.floor(sinceRaw) : 0;
+  const since = Number(new URL(request.url).searchParams.get('since') ?? '0');
+  if (!Number.isSafeInteger(since) || since < 0) return errorResponse('Invalid cursor', 400);
 
-  const [folders, docs, sections, annotations, progress] = await Promise.all([
-    env.DB.prepare('SELECT * FROM folders WHERE updated_at > ? ORDER BY updated_at ASC')
-      .bind(since)
-      .all<FolderRow>(),
-    env.DB.prepare('SELECT * FROM docs WHERE updated_at > ? ORDER BY updated_at ASC')
-      .bind(since)
-      .all<DocRow>(),
-    env.DB.prepare('SELECT * FROM sections WHERE updated_at > ? ORDER BY updated_at ASC')
-      .bind(since)
-      .all<SectionRow>(),
-    env.DB.prepare('SELECT * FROM annotations WHERE updated_at > ? ORDER BY updated_at ASC')
-      .bind(since)
-      .all<AnnotationRow>(),
-    env.DB.prepare('SELECT * FROM progress WHERE updated_at > ? ORDER BY updated_at ASC')
-      .bind(since)
-      .all<ProgressRow>(),
-  ]);
+  const pageOf = (table: string, columns = '*') =>
+    db
+      .prepare(`SELECT ${columns} FROM ${table} WHERE rev > ? ORDER BY rev LIMIT ${PAGE_ROWS}`)
+      .bind(since);
+
+  const [state, folders, docs, annotations, progress, sectionSizes] = (await db.batch([
+    db.prepare('SELECT rev FROM sync_state'),
+    pageOf('folders'),
+    pageOf('docs'),
+    pageOf('annotations'),
+    pageOf('progress'),
+    pageOf('sections', 'rev, LENGTH(CAST(markdown AS BLOB)) AS bytes'),
+  ])) as [
+    D1Result<{ rev: number }>,
+    D1Result<FolderRow>,
+    D1Result<DocRow>,
+    D1Result<AnnotationRow>,
+    D1Result<ProgressRow>,
+    D1Result<{ rev: number; bytes: number }>,
+  ];
+
+  const latest = state.results[0]?.rev ?? 0;
+  const cursor = Math.min(
+    latest,
+    lastRevOfFullPage(folders.results),
+    lastRevOfFullPage(docs.results),
+    lastRevOfFullPage(annotations.results),
+    lastRevOfFullPage(progress.results),
+    lastRevWithinBudget(sectionSizes.results),
+  );
+  const isInPage = (row: { rev: number }) => row.rev <= cursor;
+
+  const sections = await db
+    .prepare('SELECT * FROM sections WHERE rev > ? AND rev <= ? ORDER BY rev')
+    .bind(since, cursor)
+    .all<SectionRow>();
 
   return jsonResponse({
-    serverTime: Date.now(),
-    folders: folders.results.map((r) => ({
-      id: r.id,
-      parentId: r.parent_id,
-      name: r.name,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-      ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}),
-    })),
-    docs: docs.results.map((r) => ({
-      id: r.id,
-      folderId: r.folder_id,
-      title: r.title,
-      sourceType: r.source_type,
-      originalName: r.original_name,
-      originalSize: r.original_size,
-      contentVersion: r.content_version,
-      sections: JSON.parse(r.sections_json),
-      hasOriginal: Boolean(r.has_original),
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-      ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}),
-    })),
-    sections: sections.results.map((r) => ({
-      id: r.id,
-      docId: r.doc_id,
-      order: r.section_order,
-      markdown: r.markdown,
-      updatedAt: r.updated_at,
-    })),
-    annotations: annotations.results.map((r) => ({
-      id: r.id,
-      docId: r.doc_id,
-      sectionId: r.section_id,
-      anchor: JSON.parse(r.anchor_json),
-      note: r.note,
-      color: r.color,
-      status: r.status,
-      createdAt: r.created_at,
-      updatedAt: r.updated_at,
-      ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}),
-    })),
-    progress: progress.results.map((r) => ({
-      docId: r.doc_id,
-      sectionId: r.section_id,
-      offset: r.offset,
-      updatedAt: r.updated_at,
-    })),
+    cursor,
+    hasMore: cursor < latest,
+    folders: folders.results.filter(isInPage).map(toFolder),
+    docs: docs.results.filter(isInPage).map(toDoc),
+    sections: sections.results.map(toSection),
+    annotations: annotations.results.filter(isInPage).map(toAnnotation),
+    progress: progress.results.filter(isInPage).map(toProgress),
   });
 };
 
-interface SyncPushPayload {
-  folders?: Array<{
-    id: string;
-    parentId: string | null;
-    name: string;
-    createdAt: number;
-    updatedAt: number;
-    deletedAt?: number;
-  }>;
-  docs?: Array<{
-    id: string;
-    folderId: string | null;
-    title: string;
-    sourceType: string;
-    originalName: string;
-    originalSize: number;
-    contentVersion: number;
-    sections: unknown[];
-    hasOriginal: boolean;
-    createdAt: number;
-    updatedAt: number;
-    deletedAt?: number;
-  }>;
-  sections?: Array<{
-    id: string;
-    docId: string;
-    order: number;
-    markdown: string;
-    updatedAt: number;
-  }>;
-  annotations?: Array<{
-    id: string;
-    docId: string;
-    sectionId: string;
-    anchor: unknown;
-    note: string;
-    color: string;
-    status: string;
-    createdAt: number;
-    updatedAt: number;
-    deletedAt?: number;
-  }>;
-  progress?: Array<{
-    docId: string;
-    sectionId: string;
-    offset: number;
-    updatedAt: number;
-  }>;
-}
-
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
-  const auth = await verifyAccessRequest(request, env);
-  if (!auth.ok) return jsonResponse({ error: auth.reason }, auth.status);
-  if (!env.DB) return jsonResponse({ error: 'D1 database binding not configured' }, 503);
-
-  let body: SyncPushPayload;
-  try {
-    body = (await request.json()) as SyncPushPayload;
-  } catch {
-    return jsonResponse({ error: 'Invalid JSON body' }, 400);
-  }
-
+// Conflicts resolve by last write, except that a deletion is never undone by a late edit.
+function buildUpserts(db: D1Database, payload: SyncPayload): D1PreparedStatement[] {
+  const total =
+    payload.folders.length +
+    payload.docs.length +
+    payload.sections.length +
+    payload.annotations.length +
+    payload.progress.length;
+  let position = 0;
+  // `sync_state` is advanced by `total` first; each row then takes its own slot in that range.
+  const stepsBack = () => total - ++position;
+  const rev = '(SELECT rev FROM sync_state) - ?';
   const statements: D1PreparedStatement[] = [];
 
-  for (const f of (body.folders ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (
-      !f?.id ||
-      typeof f.name !== 'string' ||
-      !isFiniteNum(f.createdAt) ||
-      !isFiniteNum(f.updatedAt)
-    )
-      continue;
+  for (const f of payload.folders) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO folders (id, parent_id, name, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           parent_id = excluded.parent_id,
-           name = excluded.name,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at
-         WHERE excluded.updated_at >= folders.updated_at`,
-      ).bind(
-        f.id,
-        f.parentId ?? null,
-        f.name.slice(0, 200),
-        f.createdAt,
-        f.updatedAt,
-        f.deletedAt ?? null,
-      ),
+      db
+        .prepare(
+          `INSERT INTO folders (id, parent_id, name, created_at, updated_at, deleted_at, rev)
+           VALUES (?, ?, ?, ?, ?, ?, ${rev})
+           ON CONFLICT(id) DO UPDATE SET
+             parent_id = excluded.parent_id,
+             name = excluded.name,
+             updated_at = MAX(folders.updated_at, excluded.updated_at),
+             deleted_at = COALESCE(folders.deleted_at, excluded.deleted_at),
+             rev = excluded.rev
+           WHERE excluded.updated_at >= folders.updated_at OR excluded.deleted_at IS NOT NULL`,
+        )
+        .bind(f.id, f.parentId, f.name, f.createdAt, f.updatedAt, f.deletedAt, stepsBack()),
     );
   }
 
-  for (const d of (body.docs ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (
-      !d?.id ||
-      !VALID_SOURCE_TYPES.has(d.sourceType) ||
-      !isFiniteNum(d.createdAt) ||
-      !isFiniteNum(d.updatedAt)
-    )
-      continue;
+  for (const d of payload.docs) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO docs (id, folder_id, title, source_type, original_name, original_size, content_version, sections_json, has_original, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           folder_id = excluded.folder_id,
-           title = excluded.title,
-           content_version = excluded.content_version,
-           sections_json = excluded.sections_json,
-           has_original = excluded.has_original,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at
-         WHERE excluded.updated_at >= docs.updated_at`,
-      ).bind(
-        d.id,
-        d.folderId ?? null,
-        String(d.title).slice(0, 200),
-        d.sourceType,
-        String(d.originalName).slice(0, 255),
-        Math.max(0, Number(d.originalSize) || 0),
-        Math.max(1, Number(d.contentVersion) || 1),
-        JSON.stringify(Array.isArray(d.sections) ? d.sections : []),
-        d.hasOriginal ? 1 : 0,
-        d.createdAt,
-        d.updatedAt,
-        d.deletedAt ?? null,
-      ),
+      db
+        .prepare(
+          `INSERT INTO docs (id, folder_id, title, source_type, original_name, original_size,
+             content_version, sections_json, has_original, created_at, updated_at, deleted_at, rev)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${rev})
+           ON CONFLICT(id) DO UPDATE SET
+             folder_id = excluded.folder_id,
+             title = excluded.title,
+             content_version = excluded.content_version,
+             sections_json = excluded.sections_json,
+             has_original = excluded.has_original,
+             updated_at = MAX(docs.updated_at, excluded.updated_at),
+             deleted_at = COALESCE(docs.deleted_at, excluded.deleted_at),
+             rev = excluded.rev
+           WHERE excluded.updated_at >= docs.updated_at OR excluded.deleted_at IS NOT NULL`,
+        )
+        .bind(
+          d.id,
+          d.folderId,
+          d.title,
+          d.sourceType,
+          d.originalName,
+          d.originalSize,
+          d.contentVersion,
+          JSON.stringify(d.sections),
+          d.hasOriginal ? 1 : 0,
+          d.createdAt,
+          d.updatedAt,
+          d.deletedAt,
+          stepsBack(),
+        ),
     );
-  }
-
-  for (const s of (body.sections ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (!s?.id || !s.docId || typeof s.markdown !== 'string' || !isFiniteNum(s.updatedAt)) continue;
-    statements.push(
-      env.DB.prepare(
-        `INSERT INTO sections (id, doc_id, section_order, markdown, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           section_order = excluded.section_order,
-           markdown = excluded.markdown,
-           updated_at = excluded.updated_at
-         WHERE excluded.updated_at >= sections.updated_at`,
-      ).bind(s.id, s.docId, Math.max(0, Math.floor(s.order)), s.markdown, s.updatedAt),
-    );
-  }
-
-  for (const a of (body.annotations ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (
-      !a?.id ||
-      !VALID_COLORS.has(a.color) ||
-      !VALID_STATUSES.has(a.status) ||
-      !isFiniteNum(a.createdAt) ||
-      !isFiniteNum(a.updatedAt)
-    ) {
-      continue;
+    if (d.deletedAt !== null) {
+      statements.push(
+        db.prepare('DELETE FROM sections WHERE doc_id = ?').bind(d.id),
+        db.prepare('DELETE FROM progress WHERE doc_id = ?').bind(d.id),
+      );
     }
+  }
+
+  const docIsAlive = 'NOT EXISTS (SELECT 1 FROM docs WHERE id = ? AND deleted_at IS NOT NULL)';
+
+  for (const s of payload.sections) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO annotations (id, doc_id, section_id, anchor_json, note, color, status, created_at, updated_at, deleted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           anchor_json = excluded.anchor_json,
-           note = excluded.note,
-           color = excluded.color,
-           status = excluded.status,
-           updated_at = excluded.updated_at,
-           deleted_at = excluded.deleted_at
-         WHERE excluded.updated_at >= annotations.updated_at`,
-      ).bind(
-        a.id,
-        a.docId,
-        a.sectionId,
-        JSON.stringify(a.anchor ?? {}),
-        String(a.note ?? '').slice(0, 20_000),
-        a.color,
-        a.status,
-        a.createdAt,
-        a.updatedAt,
-        a.deletedAt ?? null,
-      ),
+      db
+        .prepare(
+          `INSERT INTO sections (id, doc_id, section_order, markdown, updated_at, rev)
+           SELECT ?, ?, ?, ?, ?, ${rev} WHERE ${docIsAlive}
+           ON CONFLICT(id) DO UPDATE SET
+             section_order = excluded.section_order,
+             markdown = excluded.markdown,
+             updated_at = excluded.updated_at,
+             rev = excluded.rev
+           WHERE excluded.updated_at >= sections.updated_at`,
+        )
+        .bind(s.id, s.docId, s.order, s.markdown, s.updatedAt, stepsBack(), s.docId),
     );
   }
 
-  for (const p of (body.progress ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (!p?.docId || !p.sectionId || !isFiniteNum(p.updatedAt)) continue;
+  for (const a of payload.annotations) {
     statements.push(
-      env.DB.prepare(
-        `INSERT INTO progress (doc_id, section_id, offset, updated_at)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(doc_id) DO UPDATE SET
-           section_id = excluded.section_id,
-           offset = excluded.offset,
-           updated_at = excluded.updated_at
-         WHERE excluded.updated_at >= progress.updated_at`,
-      ).bind(p.docId, p.sectionId, Math.max(0, Math.min(1, Number(p.offset) || 0)), p.updatedAt),
+      db
+        .prepare(
+          `INSERT INTO annotations (id, doc_id, section_id, anchor_json, note, color, status,
+             created_at, updated_at, deleted_at, rev)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${rev})
+           ON CONFLICT(id) DO UPDATE SET
+             anchor_json = excluded.anchor_json,
+             note = excluded.note,
+             color = excluded.color,
+             status = excluded.status,
+             updated_at = MAX(annotations.updated_at, excluded.updated_at),
+             deleted_at = COALESCE(annotations.deleted_at, excluded.deleted_at),
+             rev = excluded.rev
+           WHERE excluded.updated_at >= annotations.updated_at OR excluded.deleted_at IS NOT NULL`,
+        )
+        .bind(
+          a.id,
+          a.docId,
+          a.sectionId,
+          JSON.stringify(a.anchor),
+          a.note,
+          a.color,
+          a.status,
+          a.createdAt,
+          a.updatedAt,
+          a.deletedAt,
+          stepsBack(),
+        ),
     );
   }
 
-  if (statements.length > 0) {
-    await env.DB.batch(statements);
+  for (const p of payload.progress) {
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO progress (doc_id, section_id, offset, updated_at, rev)
+           SELECT ?, ?, ?, ?, ${rev} WHERE ${docIsAlive}
+           ON CONFLICT(doc_id) DO UPDATE SET
+             section_id = excluded.section_id,
+             offset = excluded.offset,
+             updated_at = excluded.updated_at,
+             rev = excluded.rev
+           WHERE excluded.updated_at >= progress.updated_at`,
+        )
+        .bind(p.docId, p.sectionId, p.offset, p.updatedAt, stepsBack(), p.docId),
+    );
   }
 
-  return jsonResponse({ ok: true, applied: statements.length, serverTime: Date.now() });
+  return [
+    db.prepare('UPDATE sync_state SET rev = rev + ? RETURNING rev').bind(total),
+    ...statements,
+  ];
+}
+
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
+  const { DB: db, BUCKET: bucket } = env;
+  if (!db) return errorResponse('D1 database binding not configured', 503);
+
+  const bytes = await request.arrayBuffer();
+  if (bytes.byteLength > MAX_BODY_BYTES) return errorResponse('Payload too large', 413);
+
+  let body: unknown;
+  try {
+    body = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return errorResponse('Invalid JSON body', 400);
+  }
+
+  const payload = parseSyncPayload(body);
+  if (!payload) return errorResponse('Invalid sync payload', 400);
+  const { rejected, ...records } = payload;
+  const total = Object.values(records).reduce((sum, items) => sum + items.length, 0);
+  if (total > MAX_RECORDS) return errorResponse('Too many records', 413);
+
+  const [state] = await db.batch<{ rev: number }>(buildUpserts(db, payload));
+  const rev = state?.results[0]?.rev ?? 0;
+
+  if (bucket) {
+    const deleted = payload.docs.filter((d) => d.deletedAt !== null);
+    waitUntil(Promise.all(deleted.map((d) => deleteDocBlobs(bucket, d.id))));
+  }
+
+  return jsonResponse({ previousRev: rev - total, rev, rejected });
 };
