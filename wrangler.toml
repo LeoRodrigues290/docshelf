@@ -1,0 +1,17 @@
+name = "docshelf"
+compatibility_date = "2025-04-01"
+pages_build_output_dir = "dist"
+
+[vars]
+ALLOW_DEV_BYPASS = "false"
+
+# Uncomment and fill in after provisioning D1 and R2 in Cloudflare:
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "docshelf-db"
+# database_id = "<your-d1-database-id>"
+# migrations_dir = "migrations"
+#
+# [[r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "docshelf-blobs"

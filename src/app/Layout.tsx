@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { BookOpen, Minus, Plus, Search, SlidersHorizontal, Sun, Moon, BookMarked } from 'lucide-react';
+import { BookOpen, Minus, Plus, RefreshCw, Search, SlidersHorizontal, Sun, Moon, BookMarked } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { useSettings } from '@/features/settings/SettingsContext';
+import { runSync } from '@/lib/sync/syncClient';
 import {
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
@@ -28,6 +29,22 @@ const THEMES: { id: ThemeMode; label: string; icon: ReactNode }[] = [
 export function Layout({ children, headerActions, onOpenSearch }: LayoutProps) {
   const { settings, setTheme, stepFontSize, stepLineHeight } = useSettings();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncNote, setSyncNote] = useState<string | null>(null);
+
+  const handleSync = async () => {
+    if (syncing) return;
+    setSyncing(true);
+    setSyncNote(null);
+    try {
+      const res = await runSync();
+      setSyncNote(`Synced (${res.pushed} up, ${res.pulled} down)`);
+    } catch {
+      setSyncNote('Sync backend unavailable (working locally)');
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
     <div className={styles.shell}>
@@ -55,6 +72,18 @@ export function Layout({ children, headerActions, onOpenSearch }: LayoutProps) {
                 <Search size={18} />
               </Button>
             ) : null}
+
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={() => void handleSync()}
+              disabled={syncing}
+              aria-label="Sync with server"
+              title={syncNote ?? 'Sync library'}
+            >
+              <RefreshCw size={17} />
+            </Button>
 
             <div className={styles.themeGroup} role="group" aria-label="Color theme">
               {THEMES.map((t) => (
