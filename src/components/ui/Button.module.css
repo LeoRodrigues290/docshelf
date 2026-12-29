@@ -23,34 +23,26 @@
 }
 
 .md {
-  min-height: 38px;
+  min-height: var(--control-md);
   padding: 0 14px;
   font-size: 0.9rem;
 }
 
 .sm {
-  min-height: 32px;
+  min-height: var(--control-sm);
   padding: 0 10px;
   font-size: 0.84rem;
 }
 
 .iconOnly {
   padding: 0;
-  min-width: 38px;
-  min-height: 38px;
+  min-width: var(--control-md);
+  min-height: var(--control-md);
 }
 
 .iconOnly.sm {
-  min-width: 32px;
-  min-height: 32px;
-}
-
-@media (pointer: coarse) {
-  .md,
-  .iconOnly {
-    min-height: var(--touch-min);
-    min-width: var(--touch-min);
-  }
+  min-width: var(--control-sm);
+  min-height: var(--control-sm);
 }
 
 .primary {

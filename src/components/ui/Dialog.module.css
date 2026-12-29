@@ -11,7 +11,7 @@
 
 .panel {
   width: 100%;
-  max-height: min(85vh, 680px);
+  max-height: min(85dvh, 680px);
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
@@ -20,6 +20,10 @@
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
+}
+
+.panel:focus {
+  outline: none;
 }
 
 .header {
@@ -44,6 +48,7 @@
 
 .footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 8px;
   padding: 12px 16px;

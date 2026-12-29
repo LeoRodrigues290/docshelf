@@ -19,12 +19,12 @@
 
 .searchInput {
   width: 100%;
-  min-height: 40px;
+  min-height: var(--touch-min);
   padding: 6px 12px 6px 34px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
   background: var(--bg-page);
-  font-size: 0.92rem;
+  font-size: var(--field-font-size);
 }
 
 .status {

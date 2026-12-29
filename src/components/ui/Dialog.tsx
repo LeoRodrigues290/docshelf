@@ -1,6 +1,7 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button } from './Button';
+import { useModalBehavior } from './useModalBehavior';
 import styles from './Dialog.module.css';
 
 interface DialogProps {
@@ -12,33 +13,34 @@ interface DialogProps {
   maxWidth?: number;
 }
 
-export function Dialog({ open, title, onClose, children, footer, maxWidth = 460 }: DialogProps) {
-  const panelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
+function DialogPanel({
+  title,
+  onClose,
+  children,
+  footer,
+  maxWidth = 460,
+}: Omit<DialogProps, 'open'>) {
+  const titleId = useId();
+  const panelRef = useModalBehavior(onClose);
 
   return (
     <div
       className={styles.backdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="dialog-title"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={styles.panel} style={{ maxWidth }} ref={panelRef}>
+      <div
+        ref={panelRef}
+        className={styles.panel}
+        style={{ maxWidth }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         <div className={styles.header}>
-          <h2 id="dialog-title" className={styles.title}>
+          <h2 id={titleId} className={styles.title}>
             {title}
           </h2>
           <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close dialog">
@@ -50,4 +52,8 @@ export function Dialog({ open, title, onClose, children, footer, maxWidth = 460 
       </div>
     </div>
   );
+}
+
+export function Dialog({ open, ...props }: DialogProps) {
+  return open ? <DialogPanel {...props} /> : null;
 }

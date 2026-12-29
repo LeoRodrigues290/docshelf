@@ -60,7 +60,7 @@
   border: 1px solid var(--border-strong);
   background: var(--bg-page);
   color: var(--text-primary);
-  font-size: 0.9rem;
+  font-size: var(--field-font-size);
   line-height: 1.45;
 }
 
@@ -91,8 +91,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 14px calc(10px + var(--safe-bottom));
+  gap: 6px;
+  padding: 8px 10px calc(8px + var(--safe-bottom));
   background: var(--bg-elevated);
   border-top: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-lg);
@@ -101,13 +101,39 @@
 .mobileSwatches {
   display: flex;
   align-items: center;
-  gap: 10px;
 }
 
 .mobileSwatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border: none;
+  background: none;
+  padding: 0;
+}
+
+.mobileSwatch::before {
+  content: '';
   width: 34px;
   height: 34px;
   border-radius: 50%;
   border: 2px solid rgba(0, 0, 0, 0.16);
-  padding: 0;
+}
+
+.mobileSwatch[data-color='yellow']::before {
+  background: var(--highlight-yellow-solid);
+}
+
+.mobileSwatch[data-color='green']::before {
+  background: var(--highlight-green-solid);
+}
+
+.mobileSwatch[data-color='blue']::before {
+  background: var(--highlight-blue-solid);
+}
+
+.mobileSwatch[data-color='pink']::before {
+  background: var(--highlight-pink-solid);
 }

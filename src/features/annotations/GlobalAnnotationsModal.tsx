@@ -6,6 +6,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { readFileAsText } from '@/lib/convert/types';
 import { listAllAnnotations, listAllDocs } from '@/lib/db/repositories';
 import type { Annotation, Doc } from '@/lib/db/types';
+import { downloadBlob } from '@/lib/download';
 import { exportAnnotationsPayload, importAnnotationsPayload } from './exportImport';
 import styles from './GlobalAnnotationsModal.module.css';
 
@@ -53,12 +54,7 @@ export function GlobalAnnotationsModal({ open, onClose }: GlobalAnnotationsModal
   const handleExport = async () => {
     const payload = await exportAnnotationsPayload();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `docshelf-annotations-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `docshelf-annotations-${new Date().toISOString().slice(0, 10)}.json`);
     setStatusMsg(`Exported ${payload.annotations.length} annotation(s).`);
   };
 
@@ -118,7 +114,7 @@ export function GlobalAnnotationsModal({ open, onClose }: GlobalAnnotationsModal
             placeholder="Search across all annotations..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            autoFocus
+            data-autofocus
             aria-label="Search all annotations"
           />
         </div>

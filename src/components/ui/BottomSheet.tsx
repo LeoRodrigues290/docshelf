@@ -1,41 +1,37 @@
-import { useEffect, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button } from './Button';
+import { useModalBehavior } from './useModalBehavior';
 import styles from './BottomSheet.module.css';
 
 interface BottomSheetProps {
   open: boolean;
-  title?: string;
+  title: string;
   onClose: () => void;
   children: ReactNode;
 }
 
-export function BottomSheet({ open, title, onClose, children }: BottomSheetProps) {
-  useEffect(() => {
-    if (!open) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
+function SheetPanel({ title, onClose, children }: Omit<BottomSheetProps, 'open'>) {
+  const panelRef = useModalBehavior(onClose);
 
   return (
     <div
       className={styles.backdrop}
-      role="dialog"
-      aria-modal="true"
-      aria-label={title ?? 'Details'}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className={styles.sheet}>
+      <div
+        ref={panelRef}
+        className={styles.sheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        tabIndex={-1}
+      >
         <div className={styles.handle} aria-hidden="true" />
         <div className={styles.header}>
-          {title ? <h3 className={styles.title}>{title}</h3> : <span />}
+          <h3 className={styles.title}>{title}</h3>
           <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close">
             <X size={18} />
           </Button>
@@ -44,4 +40,8 @@ export function BottomSheet({ open, title, onClose, children }: BottomSheetProps
       </div>
     </div>
   );
+}
+
+export function BottomSheet({ open, ...props }: BottomSheetProps) {
+  return open ? <SheetPanel {...props} /> : null;
 }

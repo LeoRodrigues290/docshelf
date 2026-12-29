@@ -14,6 +14,9 @@
   --radius-pill: 999px;
 
   --touch-min: 44px;
+  --control-sm: 32px;
+  --control-md: 38px;
+  --field-font-size: 0.9rem;
   --header-height: 56px;
 
   --safe-top: env(safe-area-inset-top, 0px);
@@ -37,4 +40,13 @@
   --z-floating: 40;
   --z-sheet: 50;
   --z-modal: 60;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --control-sm: var(--touch-min);
+    --control-md: var(--touch-min);
+    /* Mobile browsers zoom the page when a focused field uses smaller text. */
+    --field-font-size: 16px;
+  }
 }

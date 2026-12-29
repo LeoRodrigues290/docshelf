@@ -64,11 +64,7 @@ type ModalTarget =
   | { type: 'move'; kind: 'folder' | 'doc'; id: string; name: string; parentId: string | null }
   | { type: 'delete'; kind: 'folder' | 'doc'; id: string; name: string };
 
-interface LibraryPageProps {
-  onOpenGlobalSearch?: () => void;
-}
-
-export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
+export function LibraryPage() {
   const { folderId } = useParams<{ folderId?: string }>();
   const currentFolderId = folderId ?? null;
   const navigate = useNavigate();
@@ -337,7 +333,7 @@ export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
   );
 
   return (
-    <Layout onOpenSearch={onOpenGlobalSearch}>
+    <Layout>
       <div
         className={`${styles.dropZone} ${fileDropActive ? styles.dropZoneActive : ''}`}
         onDragOver={handlePageDragOver}
@@ -517,7 +513,7 @@ export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
               className={styles.textInput}
               value={nameInput}
               onChange={(e) => setNameInput(e.target.value)}
-              autoFocus
+              data-autofocus
               maxLength={200}
             />
           </label>

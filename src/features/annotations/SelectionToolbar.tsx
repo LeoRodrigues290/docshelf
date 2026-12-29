@@ -125,14 +125,19 @@ export function SelectionToolbar({ selection, isTouch, onSave, onDismiss }: Sele
     return (
       <>
         {selection && !composerOpen ? (
-          <div className={styles.mobileBar} role="toolbar" aria-label="Selection actions">
+          <div
+            className={styles.mobileBar}
+            role="toolbar"
+            aria-label="Selection actions"
+            onMouseDown={(e) => e.preventDefault()}
+          >
             <div className={styles.mobileSwatches}>
               {HIGHLIGHT_COLORS.map((c) => (
                 <button
                   key={c.id}
                   type="button"
                   className={styles.mobileSwatch}
-                  style={{ backgroundColor: c.hex }}
+                  data-color={c.id}
                   aria-label={`Highlight ${c.label}`}
                   disabled={saving}
                   onClick={() => void quickHighlight(c.id)}

@@ -19,7 +19,7 @@ export function ColorPicker({ value, onChange }: ColorPickerProps) {
           aria-label={c.label}
           title={c.label}
           className={`${styles.swatch} ${value === c.id ? styles.active : ''}`}
-          style={{ backgroundColor: c.hex }}
+          data-color={c.id}
           onClick={() => onChange(c.id)}
         />
       ))}

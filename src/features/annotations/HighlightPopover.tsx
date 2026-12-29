@@ -46,13 +46,14 @@ export function HighlightPopover({
     refs.setReference(anchorEl);
   }, [anchorEl, refs]);
 
+  const annotationId = annotation?.id;
   useEffect(() => {
     setEditing(false);
-    if (annotation) {
-      setNote(annotation.note);
-      setColor(annotation.color);
-    }
-  }, [annotation?.id, annotation]);
+  }, [annotationId]);
+
+  useEffect(() => {
+    if (annotationId && pinned && !isTouch) refs.floating.current?.focus({ preventScroll: true });
+  }, [annotationId, pinned, isTouch, refs.floating]);
 
   useEffect(() => {
     if (!annotation || !pinned || isTouch) return;
@@ -63,7 +64,9 @@ export function HighlightPopover({
       onClose();
     };
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Escape') return;
+      onClose();
+      anchorEl?.focus({ preventScroll: true });
     };
     document.addEventListener('mousedown', handleOutside);
     window.addEventListener('keydown', handleKey);
@@ -134,6 +137,8 @@ export function HighlightPopover({
             size="sm"
             onClick={() => {
               onPin();
+              setNote(annotation.note);
+              setColor(annotation.color);
               setEditing(true);
             }}
             aria-label="Edit annotation"
@@ -173,6 +178,7 @@ export function HighlightPopover({
       className={styles.tooltip}
       role="dialog"
       aria-label="Annotation details"
+      tabIndex={-1}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
     >

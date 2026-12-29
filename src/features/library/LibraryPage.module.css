@@ -1,5 +1,5 @@
 .dropZone {
-  min-height: calc(100vh - 140px);
+  min-height: calc(100dvh - 140px);
   border-radius: var(--radius-md);
   border: 2px dashed transparent;
   transition:
@@ -41,7 +41,10 @@
 }
 
 .crumb {
-  padding: 4px 6px;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-sm);
+  padding: 0 6px;
   border-radius: var(--radius-sm);
   color: var(--text-secondary);
   transition:
@@ -80,13 +83,13 @@
 }
 
 .searchInput {
-  min-height: 36px;
+  min-height: var(--control-md);
   width: 210px;
-  padding: 0 28px 0 32px;
+  padding: 0 var(--control-sm) 0 32px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  font-size: 0.88rem;
+  font-size: var(--field-font-size);
   transition: border-color var(--transition-fast);
 }
 
@@ -97,14 +100,16 @@
 
 .clearBtn {
   position: absolute;
-  right: 6px;
+  right: 0;
+  width: var(--control-sm);
+  height: 100%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
   background: transparent;
   color: var(--text-muted);
-  padding: 4px;
+  padding: 0;
 }
 
 .viewToggle {
@@ -240,8 +245,9 @@
 }
 
 .textInput {
-  min-height: 40px;
+  min-height: var(--touch-min);
   padding: 8px 12px;
+  font-size: var(--field-font-size);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-page);

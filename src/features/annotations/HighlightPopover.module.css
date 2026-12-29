@@ -9,6 +9,10 @@
   transition: opacity var(--transition-fast);
 }
 
+.tooltip:focus {
+  outline: none;
+}
+
 .view {
   display: flex;
   flex-direction: column;
@@ -90,6 +94,6 @@
   border: 1px solid var(--border-strong);
   background: var(--bg-page);
   color: var(--text-primary);
-  font-size: 0.9rem;
+  font-size: var(--field-font-size);
   line-height: 1.45;
 }
