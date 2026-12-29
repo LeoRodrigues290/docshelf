@@ -6,6 +6,8 @@
   "license": "MIT",
   "scripts": {
     "dev": "vite",
+    "dev:full": "npm run build && wrangler d1 migrations apply docshelf-db --local --config wrangler.local.toml && npm run serve:local",
+    "serve:local": "wrangler pages dev dist --d1 DB=docshelf-db --r2 BUCKET=docshelf-blobs --binding ALLOW_DEV_BYPASS=true --compatibility-date 2026-11-01",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b --noEmit",
@@ -13,7 +15,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@codemirror/commands": "^6.8.1",
@@ -24,6 +27,7 @@
     "@floating-ui/react": "^0.27.4",
     "@fontsource-variable/source-serif-4": "^5.2.5",
     "@fontsource/atkinson-hyperlegible": "^5.2.5",
+    "@lezer/highlight": "^1.2.5",
     "dompurify": "^3.2.4",
     "idb": "^8.0.2",
     "jszip": "^3.10.1",

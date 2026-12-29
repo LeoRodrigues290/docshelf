@@ -1,0 +1,9 @@
+# Local development only. Production bindings are configured in the Cloudflare dashboard.
+name = "docshelf-local"
+compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "docshelf-db"
+database_id = "docshelf-db"
+migrations_dir = "migrations"
