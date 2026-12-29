@@ -6,7 +6,7 @@ Document reader, editor, and organizer with inline annotations. Built local-firs
 
 ### Unified Document Pipeline
 
-Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into structured Markdown sections inside a browser Web Worker.
+Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into structured Markdown sections in the browser. PDF parsing runs in a Web Worker.
 
 - **Single responsive reader** with user-controlled typography, line height, and color themes across desktop and mobile viewports.
 - **Unified annotation model** using resilient W3C-style text anchors (offsets + exact quote + surrounding context) rather than brittle coordinate overlays.
@@ -28,11 +28,12 @@ Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into 
 - `progress`: last read section and scroll offset per document.
 - `blobs`: original binary files and extracted images.
 - `outbox`: pending sync mutations.
+- `meta`: sync cursor.
 
 ### Storage & Sync
 
 - **Local-first**: IndexedDB (`docshelf`) with versioned migrations via `idb`. Works completely offline with zero external runtime network requests.
-- **Optional Sync Backend**: Cloudflare Pages Functions (`/api/sync`, `/api/blobs/*`) backed by D1 (metadata, annotations, progress) and R2 (original files, sections, images). Last-write-wins conflict resolution by `updatedAt` with soft deletes (`deletedAt`).
+- **Optional Sync Backend**: Cloudflare Pages Functions (`/api/sync`, `/api/blobs/*`) backed by D1 (folders, documents, sections, annotations, progress) and R2 (original files, images). The server stamps every write with an increasing revision, and clients pull whatever is newer than the last revision they saw, so ordering never depends on device clocks. Conflicts resolve by last write (`updatedAt`); deletions are final and also remove the stored files.
 - **Access Control**: Protected via Cloudflare Access JWT validation (`Cf-Access-Jwt-Assertion`), bypassed only in local development.
 
 ### Desktop & Mobile UX
@@ -65,10 +66,10 @@ Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into 
 | 0. Foundation          | Project scaffold, TypeScript, ESLint/Prettier, CI workflow, themes, self-hosted fonts, responsive shell, routing                                        |
 | 1. Data Layer          | Domain types, IndexedDB schema & migrations, repository layer, unit tests                                                                               |
 | 2. Library             | Drive-style home (grid/list), folder CRUD, move dialog, breadcrumbs, search, context menus                                                              |
-| 3. Import & Conversion | Web Worker pipeline, MD/DOCX/EPUB/PDF converters, image extraction, import queue, drag-and-drop, directory picker                                       |
+| 3. Import & Conversion | MD/DOCX/EPUB/PDF converters, image extraction, import queue, drag-and-drop, directory picker                                                            |
 | 4. Reader              | Section-based reader, typography/theme toolbar, TOC, reading progress, read-only Original PDF viewer                                                    |
 | 5. Annotations         | Desktop/mobile selection controller, resilient text anchoring, highlight rendering, tooltip/bottom sheet, side panel, global search, JSON export/import |
 | 6. Editor              | CodeMirror 6 Markdown editor, live preview, section save with annotation re-anchoring & orphan handling, Markdown download                              |
 | 7. Sync Backend        | Cloudflare Pages Functions, D1 SQL migrations, R2 blob endpoints, Access JWT verification, outbox sync client, local `wrangler` verification            |
 | 8. PWA & Polish        | Web manifest & offline caching, storage persistence, Playwright desktop + mobile e2e tests, concise README                                              |
-| 9. Deployment          | Connect repository to Cloudflare Pages, provision D1/R2, configure Cloudflare Access (deferred until user triggers deployment)                          |
+| 9. Deployment          | Connect repository to Cloudflare Pages, provision D1/R2, configure Cloudflare Access                                                                    |

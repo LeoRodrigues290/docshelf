@@ -1,5 +1,7 @@
 # DocShelf
 
+[![CI](https://github.com/LeoRodrigues290/docshelf/actions/workflows/ci.yml/badge.svg)](https://github.com/LeoRodrigues290/docshelf/actions/workflows/ci.yml)
+
 Local-first document organizer, reader, and Markdown editor with inline annotations. Designed for desktop and mobile browsers, with optional synchronization on Cloudflare Pages, D1, and R2.
 
 ## Features
@@ -18,19 +20,32 @@ npm install
 npm run dev
 ```
 
+To run the complete stack locally, with D1 and R2 emulated by Wrangler:
+
+```bash
+npm run dev:full
+```
+
 ## Scripts
 
-| Command             | Description                                         |
-| ------------------- | --------------------------------------------------- |
-| `npm run dev`       | Start local development server                      |
-| `npm run build`     | Type-check and build production bundle              |
-| `npm run preview`   | Preview production build locally                    |
-| `npm run typecheck` | Run TypeScript checks (app, tooling, and functions) |
-| `npm run lint`      | Run ESLint                                          |
-| `npm test`          | Run Vitest suite                                    |
+| Command             | Description                                          |
+| ------------------- | ---------------------------------------------------- |
+| `npm run dev`       | Start local development server                       |
+| `npm run dev:full`  | Build and serve with local D1 and R2                 |
+| `npm run build`     | Type-check and build production bundle               |
+| `npm run preview`   | Preview production build locally                     |
+| `npm run typecheck` | Run TypeScript checks (app, tooling, and functions)  |
+| `npm run lint`      | Run ESLint                                           |
+| `npm test`          | Run unit and integration tests (Vitest)              |
+| `npm run test:e2e`  | Run Playwright on desktop and mobile (needs a build) |
 
 ## Cloudflare Deployment (Optional)
 
-1. Connect this repository to **Cloudflare Pages** with build command `npm run build` and output directory `dist`.
-2. Create a D1 database and apply `migrations/0001_init.sql`, create an R2 bucket, and bind them as `DB` and `BUCKET` (see `wrangler.toml`).
-3. Protect the Pages domain with **Cloudflare Access** and configure `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` environment variables.
+1. Create a D1 database and apply every file in `migrations/`, in order. Create a private R2 bucket.
+2. Connect the repository to **Cloudflare Pages** with build command `npm run build` and output directory `dist`.
+3. In the Pages project settings, bind the database as `DB` and the bucket as `BUCKET`.
+4. Protect the domain with **Cloudflare Access** (a one-time PIN by email works without passwords) and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` as environment variables. The API rejects every request until both are set.
+
+## License
+
+[MIT](LICENSE)
