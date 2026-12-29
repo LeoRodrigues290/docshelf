@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { ArrowLeft, Check, Download, Eye, Pencil, Save } from 'lucide-react';
+import { useDeferredValue, useEffect, useState } from 'react';
+import { Link, useBlocker, useParams } from 'react-router';
+import { ArrowLeft, Check, CircleAlert, Download, Eye, Pencil, Save } from 'lucide-react';
 import { Layout } from '@/app/Layout';
 import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
 import { MarkdownSection } from '@/features/reader/MarkdownSection';
-import { useDocAssets } from '@/features/reader/useDocAssets';
+import { useSync } from '@/features/sync/SyncContext';
 import { reanchorSectionAnnotations } from '@/lib/anchoring/anchor';
-import { markdownToPlainText } from '@/lib/anchoring/plainText';
+import { markdownToRenderedText } from '@/lib/anchoring/renderedText';
 import {
   bulkUpdateAnnotations,
   getDoc,
@@ -15,62 +16,62 @@ import {
   saveSectionMarkdown,
 } from '@/lib/db/repositories';
 import type { Annotation, Doc, Section } from '@/lib/db/types';
+import { downloadMarkdown } from '@/lib/download';
 import { CodeMirrorEditor } from './CodeMirrorEditor';
 import styles from './EditorPage.module.css';
 
-interface EditorPageProps {
-  onOpenGlobalSearch?: () => void;
+interface EditorStatus {
+  message: string;
+  isError: boolean;
 }
 
-export default function EditorPage({ onOpenGlobalSearch }: EditorPageProps) {
+function describeSave(annotations: Annotation[]): string {
+  if (annotations.length === 0) return 'Saved.';
+  const detached = annotations.filter((a) => a.status === 'orphaned').length;
+  const anchored = `${annotations.length - detached} annotation(s) anchored`;
+  return detached > 0 ? `Saved. ${anchored}, ${detached} detached.` : `Saved. ${anchored}.`;
+}
+
+export default function EditorPage() {
   const { docId } = useParams<{ docId: string }>();
+  const { revision } = useSync();
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [sections, setSections] = useState<Section[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
-  const [draft, setDraft] = useState('');
-  const [savedContent, setSavedContent] = useState('');
+  // Null while the section has no unsaved edits, so changes synced from elsewhere show up.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [requestedSectionId, setRequestedSectionId] = useState<string | null>(null);
   const [mobileTab, setMobileTab] = useState<'edit' | 'preview'>('edit');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-
-  const previewRef = useRef<HTMLDivElement>(null);
-  const assetUrls = useDocAssets(docId);
+  const [status, setStatus] = useState<EditorStatus | null>(null);
 
   useEffect(() => {
     if (!docId) return;
     let active = true;
-    setLoading(true);
-
     void Promise.all([getDoc(docId), getDocSections(docId), listAnnotationsByDoc(docId)]).then(
       ([loadedDoc, loadedSections, loadedAnnotations]) => {
         if (!active) return;
         setDoc(loadedDoc ?? null);
         setSections(loadedSections);
         setAnnotations(loadedAnnotations);
-        const first = loadedSections[0];
-        if (first) {
-          setActiveSectionId(first.id);
-          setDraft(first.markdown);
-          setSavedContent(first.markdown);
-        }
         setLoading(false);
       },
     );
-
     return () => {
       active = false;
     };
-  }, [docId]);
+  }, [docId, revision]);
 
-  const activeSection = useMemo(
-    () => sections.find((s) => s.id === activeSectionId) ?? null,
-    [sections, activeSectionId],
-  );
+  const activeSection = sections.find((s) => s.id === activeSectionId) ?? sections[0] ?? null;
+  const content = draft ?? activeSection?.markdown ?? '';
+  const previewContent = useDeferredValue(content);
+  const isDirty = draft !== null;
 
-  const isDirty = draft !== savedContent;
+  const blocker = useBlocker(isDirty);
+  const isConfirmingLeave = blocker.state === 'blocked' || requestedSectionId !== null;
 
   useEffect(() => {
     if (!isDirty) return;
@@ -81,76 +82,72 @@ export default function EditorPage({ onOpenGlobalSearch }: EditorPageProps) {
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isDirty]);
 
-  const handleSelectSection = (nextId: string) => {
-    const next = sections.find((s) => s.id === nextId);
-    if (!next) return;
-    setActiveSectionId(next.id);
-    setDraft(next.markdown);
-    setSavedContent(next.markdown);
-    setStatusMessage(null);
+  const handleChange = (next: string) => {
+    setDraft(next === activeSection?.markdown ? null : next);
+    setStatus(null);
   };
 
-  const handleSave = useCallback(async () => {
-    if (!docId || !activeSection || saving) return;
+  const openSection = (sectionId: string) => {
+    setActiveSectionId(sectionId);
+    setDraft(null);
+    setStatus(null);
+  };
+
+  const handleSelectSection = (sectionId: string) => {
+    if (isDirty) setRequestedSectionId(sectionId);
+    else openSection(sectionId);
+  };
+
+  const handleSave = async (): Promise<boolean> => {
+    if (!docId || !activeSection || draft === null || saving) return false;
     setSaving(true);
-    setStatusMessage(null);
+    setStatus(null);
 
     try {
-      const headingMatch = draft.match(/^#\s+(.+)$/m);
-      const nextTitle = headingMatch?.[1]?.trim();
+      const title = /^#\s+(.+)$/m.exec(draft)?.[1]?.trim();
+      const saved = await saveSectionMarkdown(docId, activeSection.id, draft, title);
+      setDoc(saved.doc);
+      setSections((prev) => prev.map((s) => (s.id === saved.section.id ? saved.section : s)));
+      // Text typed while the save was running stays as a new draft.
+      setDraft((current) => (current === draft ? null : current));
 
-      const { doc: updatedDoc, section: updatedSection } = await saveSectionMarkdown(
-        docId,
-        activeSection.id,
-        draft,
-        nextTitle,
+      const reanchored = reanchorSectionAnnotations(
+        markdownToRenderedText(draft),
+        annotations.filter((a) => a.sectionId === activeSection.id),
       );
-
-      setDoc(updatedDoc);
-      setSections((prev) => prev.map((s) => (s.id === updatedSection.id ? updatedSection : s)));
-      setSavedContent(draft);
-
-      const sectionAnns = annotations.filter((a) => a.sectionId === activeSection.id);
-      if (sectionAnns.length > 0) {
-        const renderedText = previewRef.current?.textContent?.trim() || markdownToPlainText(draft);
-        const reanchored = reanchorSectionAnnotations(renderedText, sectionAnns);
-        await bulkUpdateAnnotations(reanchored);
-        const refreshed = await listAnnotationsByDoc(docId);
-        setAnnotations(refreshed);
-
-        const orphanedCount = reanchored.filter((a) => a.status === 'orphaned').length;
-        const anchoredCount = reanchored.length - orphanedCount;
-        setStatusMessage(
-          orphanedCount > 0
-            ? `Saved. ${anchoredCount} annotation(s) anchored, ${orphanedCount} detached.`
-            : `Saved. ${anchoredCount} annotation(s) anchored.`,
-        );
-      } else {
-        setStatusMessage('Saved.');
-      }
+      await bulkUpdateAnnotations(reanchored);
+      setAnnotations(await listAnnotationsByDoc(docId));
+      setStatus({ message: describeSave(reanchored), isError: false });
+      return true;
     } catch (err) {
-      setStatusMessage(err instanceof Error ? err.message : 'Save failed');
+      setStatus({ message: err instanceof Error ? err.message : 'Save failed', isError: true });
+      return false;
     } finally {
       setSaving(false);
     }
-  }, [docId, activeSection, saving, draft, annotations]);
+  };
 
-  const handleDownloadMarkdown = () => {
-    if (!doc || sections.length === 0) return;
-    const merged = sections
-      .map((s) => (s.id === activeSectionId ? draft : s.markdown))
-      .join('\n\n---\n\n');
-    const blob = new Blob([merged], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${doc.title}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const stay = () => {
+    setRequestedSectionId(null);
+    blocker.reset?.();
+  };
+
+  const leave = () => {
+    if (requestedSectionId) {
+      openSection(requestedSectionId);
+      setRequestedSectionId(null);
+    } else {
+      blocker.proceed?.();
+    }
+  };
+
+  const saveAndLeave = async () => {
+    if (await handleSave()) leave();
+    else stay();
   };
 
   return (
-    <Layout onOpenSearch={onOpenGlobalSearch}>
+    <Layout>
       {loading ? (
         <div className={styles.stateBox}>Loading editor...</div>
       ) : !doc || !activeSection ? (
@@ -186,16 +183,28 @@ export default function EditorPage({ onOpenGlobalSearch }: EditorPageProps) {
             </div>
 
             <div className={styles.barRight}>
-              {statusMessage ? (
-                <span className={styles.status} role="status">
-                  <Check size={14} />
-                  <span>{statusMessage}</span>
+              {status ? (
+                <span
+                  className={`${styles.status} ${status.isError ? styles.statusError : ''}`}
+                  role={status.isError ? 'alert' : 'status'}
+                >
+                  {status.isError ? <CircleAlert size={14} /> : <Check size={14} />}
+                  <span>{status.message}</span>
                 </span>
               ) : isDirty ? (
                 <span className={styles.dirtyBadge}>Unsaved</span>
               ) : null}
 
-              <Button variant="secondary" size="sm" onClick={handleDownloadMarkdown}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  downloadMarkdown(
+                    sections.map((s) => (s.id === activeSection.id ? content : s.markdown)),
+                    doc.title,
+                  )
+                }
+              >
                 <Download size={14} />
                 <span>.md</span>
               </Button>
@@ -240,25 +249,43 @@ export default function EditorPage({ onOpenGlobalSearch }: EditorPageProps) {
             >
               <CodeMirrorEditor
                 key={activeSection.id}
-                value={draft}
-                onChange={setDraft}
+                value={content}
+                onChange={handleChange}
                 onSave={() => void handleSave()}
               />
             </div>
 
             <div
-              ref={previewRef}
               className={`${styles.previewPane} ${mobileTab !== 'preview' ? styles.hideMobile : ''}`}
             >
-              <MarkdownSection
-                sectionId={activeSection.id}
-                markdown={draft}
-                assetUrls={assetUrls}
-              />
+              <MarkdownSection sectionId={activeSection.id} markdown={previewContent} />
             </div>
           </div>
         </div>
       )}
+
+      <Dialog
+        open={isConfirmingLeave}
+        title="Unsaved changes"
+        onClose={stay}
+        footer={
+          <>
+            <Button variant="ghost" onClick={stay} disabled={saving}>
+              Keep editing
+            </Button>
+            <Button variant="secondary" onClick={leave} disabled={saving}>
+              Discard
+            </Button>
+            <Button variant="primary" onClick={() => void saveAndLeave()} disabled={saving}>
+              {saving ? 'Saving...' : 'Save'}
+            </Button>
+          </>
+        }
+      >
+        <p className={styles.confirmText}>
+          This section has edits that were not saved. Save them before leaving?
+        </p>
+      </Dialog>
     </Layout>
   );
 }

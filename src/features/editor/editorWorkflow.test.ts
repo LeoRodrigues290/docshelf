@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { markdownToPlainText } from '@/lib/anchoring/plainText';
+import { markdownToRenderedText } from '@/lib/anchoring/renderedText';
 import { reanchorSectionAnnotations } from '@/lib/anchoring/anchor';
 import {
   bulkUpdateAnnotations,
@@ -28,7 +28,7 @@ describe('editor markdown save and re-anchoring workflow', () => {
       sections: [{ title: 'Chapter', markdown: originalMd }],
     });
     const sectionId = doc.sections[0]!.id;
-    const origPlain = markdownToPlainText(originalMd);
+    const origPlain = markdownToRenderedText(originalMd);
 
     const keepStart = origPlain.indexOf('important clause');
     const annKeep = await createAnnotation({
@@ -64,7 +64,7 @@ describe('editor markdown save and re-anchoring workflow', () => {
       '# Chapter\n\nAdded new opening paragraph.\n\nKeep this **important clause** intact.';
     await saveSectionMarkdown(doc.id, sectionId, editedMd);
 
-    const editedPlain = markdownToPlainText(editedMd);
+    const editedPlain = markdownToRenderedText(editedMd);
     const reanchored = reanchorSectionAnnotations(editedPlain, [annKeep, annDrop]);
     await bulkUpdateAnnotations(reanchored);
 
