@@ -73,7 +73,6 @@ describe('resilient text anchoring', () => {
       <MarkdownSection
         sectionId="sec-1"
         markdown={md}
-        assetUrls={{}}
         rehypePlugins={[createRehypeHighlightsPlugin([ann])]}
       />,
     );

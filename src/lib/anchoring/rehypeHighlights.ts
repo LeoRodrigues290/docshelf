@@ -1,148 +1,98 @@
 import type { Annotation } from '@/lib/db/types';
 import { resolveAnchor } from './anchor';
+import { collectRenderedText, getRenderedValue, type HastNode } from './renderedText';
 
-interface HastNode {
-  type: string;
-  value?: string;
-  tagName?: string;
-  properties?: Record<string, unknown>;
-  children?: HastNode[];
-}
-
-interface ResolvedSpan {
+interface HighlightSpan {
   id: string;
   color: string;
   start: number;
   end: number;
 }
 
-const SKIP_TAGS = new Set(['script', 'style', 'code', 'pre']);
-
-function collectText(node: HastNode, parts: string[]): void {
-  if (node.type === 'text' && typeof node.value === 'string') {
-    parts.push(node.value);
-    return;
-  }
-  if (node.children) {
-    for (const child of node.children) {
-      collectText(child, parts);
+function resolveSpans(fullText: string, annotations: Annotation[]): HighlightSpan[] {
+  const resolved: HighlightSpan[] = [];
+  for (const ann of annotations) {
+    if (ann.deletedAt) continue;
+    const match = resolveAnchor(fullText, ann.anchor);
+    if (match && match.end > match.start) {
+      resolved.push({ id: ann.id, color: ann.color, start: match.start, end: match.end });
     }
   }
+
+  // Trim overlaps so each character belongs to a single <mark>.
+  resolved.sort((a, b) => a.start - b.start || b.end - a.end);
+  const spans: HighlightSpan[] = [];
+  for (const span of resolved) {
+    const prev = spans[spans.length - 1];
+    if (!prev || span.start >= prev.end) {
+      spans.push(span);
+    } else if (span.end > prev.end) {
+      spans.push({ ...span, start: prev.end });
+    }
+  }
+  return spans;
 }
 
 export function createRehypeHighlightsPlugin(annotations: Annotation[]) {
   return function rehypeHighlights() {
     return function transform(tree: HastNode) {
-      if (!annotations.length) return;
+      if (annotations.length === 0) return;
+      const spans = resolveSpans(collectRenderedText(tree), annotations);
+      if (spans.length === 0) return;
 
-      const textParts: string[] = [];
-      collectText(tree, textParts);
-      const fullText = textParts.join('');
-      if (!fullText) return;
-
-      const resolved: ResolvedSpan[] = [];
-      for (const ann of annotations) {
-        if (ann.deletedAt) continue;
-        const match = resolveAnchor(fullText, ann.anchor);
-        if (match && match.end > match.start) {
-          resolved.push({
-            id: ann.id,
-            color: ann.color,
-            start: match.start,
-            end: match.end,
-          });
-        }
-      }
-
-      if (resolved.length === 0) return;
-
-      // Sort spans and trim overlaps so each character maps cleanly to one <mark>.
-      resolved.sort((a, b) => a.start - b.start || b.end - a.end);
-      const spans: ResolvedSpan[] = [];
-      for (const span of resolved) {
-        const prev = spans[spans.length - 1];
-        if (!prev || span.start >= prev.end) {
-          spans.push(span);
-        } else if (span.end > prev.end) {
-          spans.push({ ...span, start: prev.end });
-        }
-      }
-
+      const focusable = new Set<string>();
       let cursor = 0;
 
-      function walk(node: HastNode, insideSkip: boolean): void {
-        if (!node.children) return;
-        const nextChildren: HastNode[] = [];
-
-        for (const child of node.children) {
-          if (child.type === 'text' && typeof child.value === 'string') {
-            const len = child.value.length;
-            const nodeStart = cursor;
-            const nodeEnd = cursor + len;
-            cursor = nodeEnd;
-
-            if (insideSkip || len === 0) {
-              nextChildren.push(child);
-              continue;
-            }
-
-            const overlapping = spans.filter((s) => s.start < nodeEnd && s.end > nodeStart);
-            if (overlapping.length === 0) {
-              nextChildren.push(child);
-              continue;
-            }
-
-            let localPos = 0;
-            for (const span of overlapping) {
-              const segStart = Math.max(0, span.start - nodeStart);
-              const segEnd = Math.min(len, span.end - nodeStart);
-
-              if (segStart > localPos) {
-                nextChildren.push({
-                  type: 'text',
-                  value: child.value.slice(localPos, segStart),
-                });
-              }
-              if (segEnd > segStart) {
-                nextChildren.push({
-                  type: 'element',
-                  tagName: 'mark',
-                  properties: {
-                    dataAnnotationId: span.id,
-                    dataColor: span.color,
-                    tabIndex: 0,
-                  },
-                  children: [
-                    {
-                      type: 'text',
-                      value: child.value.slice(segStart, segEnd),
-                    },
-                  ],
-                });
-              }
-              localPos = Math.max(localPos, segEnd);
-            }
-
-            if (localPos < len) {
-              nextChildren.push({
-                type: 'text',
-                value: child.value.slice(localPos),
-              });
-            }
-          } else if (child.type === 'element') {
-            const shouldSkip = insideSkip || SKIP_TAGS.has(child.tagName ?? '');
-            walk(child, shouldSkip);
-            nextChildren.push(child);
-          } else {
-            walk(child, insideSkip);
-            nextChildren.push(child);
-          }
-        }
-
-        node.children = nextChildren;
+      function createMark(span: HighlightSpan, value: string): HastNode {
+        // A highlight can be split across inline elements; only its first part is a tab stop.
+        const isFirstPart = !focusable.has(span.id);
+        focusable.add(span.id);
+        return {
+          type: 'element',
+          tagName: 'mark',
+          properties: {
+            dataAnnotationId: span.id,
+            dataColor: span.color,
+            ...(isFirstPart ? { tabIndex: 0, role: 'button', ariaHasPopup: 'dialog' } : {}),
+          },
+          children: [{ type: 'text', value }],
+        };
       }
 
-      walk(tree, false);
+      function splitText(value: string, nodeStart: number): HastNode[] {
+        const nodeEnd = nodeStart + value.length;
+        const parts: HastNode[] = [];
+        let position = 0;
+        for (const span of spans) {
+          if (span.end <= nodeStart || span.start >= nodeEnd) continue;
+          const start = Math.max(0, span.start - nodeStart);
+          const end = Math.min(value.length, span.end - nodeStart);
+          if (start > position) {
+            parts.push({ type: 'text', value: value.slice(position, start) });
+          }
+          parts.push(createMark(span, value.slice(start, end)));
+          position = end;
+        }
+        if (position < value.length) {
+          parts.push({ type: 'text', value: value.slice(position) });
+        }
+        return parts;
+      }
+
+      function walk(node: HastNode): void {
+        node.children = node.children?.flatMap((child) => {
+          if (child.children) {
+            walk(child);
+            return [child];
+          }
+          const value = getRenderedValue(child, node);
+          const nodeStart = cursor;
+          cursor += value.length;
+          return value && child.type === 'text' ? splitText(value, nodeStart) : [child];
+        });
+      }
+
+      walk(tree);
     };
   };
 }

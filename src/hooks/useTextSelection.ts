@@ -1,5 +1,6 @@
-import { useEffect, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useState, type RefObject } from 'react';
 import { createAnchorFromOffsets } from '@/lib/anchoring/anchor';
+import { getSelectionOffsets } from '@/lib/anchoring/domSelection';
 import type { TextAnchor } from '@/lib/db/types';
 
 export interface ActiveSelection {
@@ -9,15 +10,17 @@ export interface ActiveSelection {
 }
 
 const MAX_SELECTION_LENGTH = 5_000;
+const SELECTION_CHANGE_DELAY_MS = 140;
+const POINTER_UP_DELAY_MS = 16;
 
 export function useIsTouchDevice(): boolean {
   const [isTouch, setIsTouch] = useState<boolean>(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    if (typeof window.matchMedia !== 'function') return false;
     return window.matchMedia('(pointer: coarse)').matches;
   });
 
   useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    if (typeof window.matchMedia !== 'function') return;
     const mq = window.matchMedia('(pointer: coarse)');
     const handler = (e: MediaQueryListEvent) => setIsTouch(e.matches);
     mq.addEventListener('change', handler);
@@ -27,32 +30,23 @@ export function useIsTouchDevice(): boolean {
   return isTouch;
 }
 
-function getOffsetsInContainer(
-  container: HTMLElement,
-  range: Range,
-): { start: number; end: number; fullText: string } | null {
-  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
-  let total = 0;
-  let start = -1;
-  let end = -1;
-  const parts: string[] = [];
+function readSelection(container: HTMLElement | null, sectionId: string): ActiveSelection | null {
+  const sel = window.getSelection();
+  if (!container || !sel || sel.isCollapsed || sel.rangeCount === 0) return null;
 
-  let current = walker.nextNode();
-  while (current) {
-    const text = current.nodeValue ?? '';
-    if (current === range.startContainer) {
-      start = total + range.startOffset;
-    }
-    if (current === range.endContainer) {
-      end = total + range.endOffset;
-    }
-    parts.push(text);
-    total += text.length;
-    current = walker.nextNode();
-  }
+  const range = sel.getRangeAt(0);
+  const offsets = getSelectionOffsets(container, range);
+  if (!offsets || offsets.end - offsets.start > MAX_SELECTION_LENGTH) return null;
 
-  if (start < 0 || end <= start) return null;
-  return { start, end, fullText: parts.join('') };
+  const visibleRects = Array.from(range.getClientRects()).filter((r) => r.width > 0);
+  const rect = visibleRects.at(-1) ?? range.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) return null;
+
+  return {
+    sectionId,
+    anchor: createAnchorFromOffsets(offsets.fullText, offsets.start, offsets.end),
+    rect,
+  };
 }
 
 export function useTextSelection(
@@ -68,79 +62,29 @@ export function useTextSelection(
       return;
     }
 
-    let timer: number | null = null;
-
-    const evaluate = () => {
-      const container = containerRef.current;
-      const sel = window.getSelection();
-      if (!container || !sel || sel.isCollapsed || sel.rangeCount === 0) {
-        setSelection(null);
-        return;
-      }
-
-      const range = sel.getRangeAt(0);
-      if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) {
-        return;
-      }
-
-      const rawText = sel.toString();
-      if (!rawText.trim() || rawText.length > MAX_SELECTION_LENGTH) {
-        setSelection(null);
-        return;
-      }
-
-      const offsets = getOffsetsInContainer(container, range);
-      if (!offsets) {
-        setSelection(null);
-        return;
-      }
-
-      // Trim leading/trailing whitespace so anchors align tightly to visible words.
-      const slice = offsets.fullText.slice(offsets.start, offsets.end);
-      const lead = slice.length - slice.trimStart().length;
-      const trail = slice.length - slice.trimEnd().length;
-      const trimmedStart = offsets.start + lead;
-      const trimmedEnd = offsets.end - trail;
-      if (trimmedEnd <= trimmedStart) {
-        setSelection(null);
-        return;
-      }
-
-      const rects = range.getClientRects();
-      const targetRect =
-        rects.length > 0 ? rects[rects.length - 1]! : range.getBoundingClientRect();
-      if (targetRect.width === 0 && targetRect.height === 0) {
-        setSelection(null);
-        return;
-      }
-
-      const anchor = createAnchorFromOffsets(offsets.fullText, trimmedStart, trimmedEnd);
-      setSelection({ sectionId, anchor, rect: targetRect });
+    let timer: number | undefined;
+    const evaluateAfter = (delay: number) => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setSelection(readSelection(containerRef.current, sectionId));
+      }, delay);
     };
-
-    const handleSelectionChange = () => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(evaluate, 140);
-    };
-
-    const handleMouseUp = () => {
-      if (timer !== null) window.clearTimeout(timer);
-      timer = window.setTimeout(evaluate, 16);
-    };
+    const handleSelectionChange = () => evaluateAfter(SELECTION_CHANGE_DELAY_MS);
+    const handleMouseUp = () => evaluateAfter(POINTER_UP_DELAY_MS);
 
     document.addEventListener('selectionchange', handleSelectionChange);
     document.addEventListener('mouseup', handleMouseUp);
     return () => {
-      if (timer !== null) window.clearTimeout(timer);
+      window.clearTimeout(timer);
       document.removeEventListener('selectionchange', handleSelectionChange);
       document.removeEventListener('mouseup', handleMouseUp);
     };
   }, [containerRef, sectionId, enabled]);
 
-  const clearSelection = () => {
+  const clearSelection = useCallback(() => {
     window.getSelection()?.removeAllRanges();
     setSelection(null);
-  };
+  }, []);
 
   return { selection, clearSelection };
 }
