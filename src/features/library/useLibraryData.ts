@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useSync } from '@/features/sync/SyncContext';
+import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import {
   getFolderPath,
   listAllDocs,
@@ -18,6 +20,18 @@ export interface LibraryState {
   refresh: () => Promise<void>;
 }
 
+const SEARCH_DELAY_MS = 120;
+
+async function searchLibrary(query: string): Promise<[Folder[], Doc[]]> {
+  const [folders, docs] = await Promise.all([listAllFolders(), listAllDocs()]);
+  return [
+    folders.filter((f) => f.name.toLowerCase().includes(query)),
+    docs.filter(
+      (d) => d.title.toLowerCase().includes(query) || d.originalName.toLowerCase().includes(query),
+    ),
+  ];
+}
+
 export function useLibraryData(folderId: string | null, searchQuery: string): LibraryState {
   const [folders, setFolders] = useState<Folder[]>([]);
   const [docs, setDocs] = useState<Doc[]>([]);
@@ -25,43 +39,35 @@ export function useLibraryData(folderId: string | null, searchQuery: string): Li
   const [breadcrumbs, setBreadcrumbs] = useState<Folder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const latestLoad = useRef(0);
+
+  const { revision } = useSync();
+  const query = useDebouncedValue(searchQuery.trim().toLowerCase(), SEARCH_DELAY_MS);
 
   const load = useCallback(async () => {
+    const loadId = ++latestLoad.current;
     try {
-      setError(null);
-      const trimmed = searchQuery.trim().toLowerCase();
-      const [everyFolder, path] = await Promise.all([listAllFolders(), getFolderPath(folderId)]);
+      const [everyFolder, path, [visibleFolders, visibleDocs]] = await Promise.all([
+        listAllFolders(),
+        getFolderPath(folderId),
+        query ? searchLibrary(query) : Promise.all([listFolders(folderId), listDocs(folderId)]),
+      ]);
+      if (loadId !== latestLoad.current) return;
       setAllFolders(everyFolder);
       setBreadcrumbs(path);
-
-      if (trimmed) {
-        const everyDoc = await listAllDocs();
-        setFolders(everyFolder.filter((f) => f.name.toLowerCase().includes(trimmed)));
-        setDocs(
-          everyDoc.filter(
-            (d) =>
-              d.title.toLowerCase().includes(trimmed) ||
-              d.originalName.toLowerCase().includes(trimmed),
-          ),
-        );
-      } else {
-        const [childFolders, childDocs] = await Promise.all([
-          listFolders(folderId),
-          listDocs(folderId),
-        ]);
-        setFolders(childFolders);
-        setDocs(childDocs);
-      }
+      setFolders(visibleFolders);
+      setDocs(visibleDocs);
+      setError(null);
     } catch (err) {
+      if (loadId !== latestLoad.current) return;
       setError(err instanceof Error ? err.message : 'Failed to load library');
-    } finally {
-      setLoading(false);
     }
-  }, [folderId, searchQuery]);
+    setLoading(false);
+  }, [folderId, query]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [load, revision]);
 
   return { folders, docs, allFolders, breadcrumbs, loading, error, refresh: load };
 }

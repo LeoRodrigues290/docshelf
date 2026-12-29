@@ -4,7 +4,6 @@ import {
   BookOpen,
   Minus,
   Plus,
-  RefreshCw,
   Search,
   SlidersHorizontal,
   Sun,
@@ -13,8 +12,8 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { useOpenGlobalSearch } from '@/features/annotations/GlobalSearchContext';
 import { useSettings } from '@/features/settings/SettingsContext';
-import { runSync } from '@/lib/sync/syncClient';
 import {
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,
@@ -22,12 +21,12 @@ import {
   LINE_HEIGHT_MIN,
   type ThemeMode,
 } from '@/features/settings/types';
+import { SyncButton } from '@/features/sync/SyncButton';
 import styles from './Layout.module.css';
 
 interface LayoutProps {
   children: ReactNode;
   headerActions?: ReactNode;
-  onOpenSearch?: () => void;
 }
 
 const THEMES: { id: ThemeMode; label: string; icon: ReactNode }[] = [
@@ -36,25 +35,10 @@ const THEMES: { id: ThemeMode; label: string; icon: ReactNode }[] = [
   { id: 'light', label: 'Light', icon: <Sun size={15} /> },
 ];
 
-export function Layout({ children, headerActions, onOpenSearch }: LayoutProps) {
+export function Layout({ children, headerActions }: LayoutProps) {
   const { settings, setTheme, stepFontSize, stepLineHeight } = useSettings();
   const [appearanceOpen, setAppearanceOpen] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncNote, setSyncNote] = useState<string | null>(null);
-
-  const handleSync = async () => {
-    if (syncing) return;
-    setSyncing(true);
-    setSyncNote(null);
-    try {
-      const res = await runSync();
-      setSyncNote(`Synced (${res.pushed} up, ${res.pulled} down)`);
-    } catch {
-      setSyncNote('Sync backend unavailable (working locally)');
-    } finally {
-      setSyncing(false);
-    }
-  };
+  const openSearch = useOpenGlobalSearch();
 
   return (
     <div className={styles.shell}>
@@ -63,37 +47,27 @@ export function Layout({ children, headerActions, onOpenSearch }: LayoutProps) {
           <div className={styles.left}>
             <Link to="/" className={styles.brand}>
               <BookOpen size={20} />
-              <span>DocShelf</span>
+              <span className={headerActions ? styles.brandNameCollapsible : undefined}>
+                DocShelf
+              </span>
             </Link>
           </div>
 
           <div className={styles.right}>
             {headerActions}
 
-            {onOpenSearch ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                iconOnly
-                onClick={onOpenSearch}
-                aria-label="Search annotations"
-                title="Search annotations"
-              >
-                <Search size={18} />
-              </Button>
-            ) : null}
-
             <Button
               variant="ghost"
               size="sm"
               iconOnly
-              onClick={() => void handleSync()}
-              disabled={syncing}
-              aria-label="Sync with server"
-              title={syncNote ?? 'Sync library'}
+              onClick={openSearch}
+              aria-label="Search annotations"
+              title="Search annotations"
             >
-              <RefreshCw size={17} />
+              <Search size={18} />
             </Button>
+
+            <SyncButton />
 
             <div className={styles.themeGroup} role="group" aria-label="Color theme">
               {THEMES.map((t) => (

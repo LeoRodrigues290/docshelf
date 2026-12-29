@@ -1,0 +1,42 @@
+.spinning {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.noticeRegion {
+  position: fixed;
+  top: calc(var(--header-height) + var(--safe-top) + 10px);
+  right: 16px;
+  left: 16px;
+  z-index: var(--z-modal);
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 440px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-md);
+  font-size: 0.9rem;
+  pointer-events: auto;
+}
+
+@media (max-width: 640px) {
+  .notice {
+    flex: 1;
+    max-width: none;
+    justify-content: space-between;
+  }
+}
