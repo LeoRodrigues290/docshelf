@@ -1,3 +1,18 @@
+.dropZone {
+  min-height: calc(100vh - 140px);
+  border-radius: var(--radius-md);
+  border: 2px dashed transparent;
+  transition:
+    border-color var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.dropZoneActive {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+  padding: 8px;
+}
+
 .toolbar {
   display: flex;
   flex-wrap: wrap;

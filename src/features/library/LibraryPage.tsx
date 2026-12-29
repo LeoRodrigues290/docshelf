@@ -1,19 +1,31 @@
-import { useState, type DragEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type DragEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   ChevronRight,
   FilePlus2,
   FileText,
   Folder as FolderIcon,
+  FolderOpen,
   FolderPlus,
   LayoutGrid,
   List,
   Search,
+  Upload,
   X,
 } from 'lucide-react';
 import { Layout } from '@/app/Layout';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
+import { ImportQueueBar } from '@/features/import/ImportQueueBar';
+import {
+  collectFromDataTransfer,
+  collectFromFileList,
+  importEntries,
+  pickDirectoryFiles,
+  supportsDirectoryPicker,
+  type ImportStatus,
+  type IntakeFileEntry,
+} from '@/features/import/fileIntake';
 import { useSettings } from '@/features/settings/SettingsContext';
 import {
   createDocWithContent,
@@ -62,16 +74,76 @@ export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
   const navigate = useNavigate();
   const { settings, setLibraryView } = useSettings();
 
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const dirInputRef = useRef<HTMLInputElement>(null);
+
   const [searchQuery, setSearchQuery] = useState('');
   const [modal, setModal] = useState<ModalTarget | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null);
+  const [fileDropActive, setFileDropActive] = useState(false);
+  const [importStatus, setImportStatus] = useState<ImportStatus | null>(null);
 
   const { folders, docs, allFolders, breadcrumbs, loading, error, refresh } = useLibraryData(
     currentFolderId,
     searchQuery,
   );
+
+  const runImport = async (entries: IntakeFileEntry[]) => {
+    if (entries.length === 0) {
+      setActionError('No supported files (.md, .pdf, .docx, .epub) found.');
+      return;
+    }
+    setActionError(null);
+    await importEntries(entries, currentFolderId, setImportStatus);
+    await refresh();
+  };
+
+  const handleFileInputChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const entries = collectFromFileList(files);
+    e.target.value = '';
+    await runImport(entries);
+  };
+
+  const handleImportFolderClick = async () => {
+    if (supportsDirectoryPicker()) {
+      try {
+        const entries = await pickDirectoryFiles();
+        if (entries.length > 0) {
+          await runImport(entries);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setActionError(err instanceof Error ? err.message : 'Folder import failed');
+      }
+    } else {
+      dirInputRef.current?.click();
+    }
+  };
+
+  const handlePageDragOver = (e: DragEvent) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      setFileDropActive(true);
+    }
+  };
+
+  const handlePageDragLeave = (e: DragEvent) => {
+    if (e.currentTarget === e.target) {
+      setFileDropActive(false);
+    }
+  };
+
+  const handlePageDrop = async (e: DragEvent) => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    setFileDropActive(false);
+    const entries = await collectFromDataTransfer(e.dataTransfer);
+    await runImport(entries);
+  };
 
   const openNewFolder = () => {
     setActionError(null);
@@ -150,10 +222,11 @@ export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
   };
 
   const handleDropOnFolder = async (e: DragEvent, targetFolderId: string | null) => {
-    e.preventDefault();
-    setDragOverFolderId(null);
     const raw = e.dataTransfer.getData('application/x-docshelf-item');
     if (!raw) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setDragOverFolderId(null);
     try {
       const parsed = JSON.parse(raw) as { kind: 'folder' | 'doc'; id: string };
       if (parsed.kind === 'folder') {
@@ -265,121 +338,155 @@ export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
 
   return (
     <Layout onOpenSearch={onOpenGlobalSearch}>
-      <div className={styles.toolbar}>
-        <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
-          <Link
-            to="/"
-            className={`${styles.crumb} ${!currentFolderId ? styles.crumbCurrent : ''}`}
-            onDragOver={(e) => {
-              if (e.dataTransfer.types.includes('application/x-docshelf-item')) {
-                e.preventDefault();
-              }
-            }}
-            onDrop={(e) => void handleDropOnFolder(e, null)}
-          >
-            Library
-          </Link>
-          {breadcrumbs.map((crumb, idx) => (
-            <span key={crumb.id} className={styles.crumbPart}>
-              <ChevronRight size={15} className={styles.crumbSep} />
-              <Link
-                to={`/folder/${crumb.id}`}
-                className={`${styles.crumb} ${idx === breadcrumbs.length - 1 ? styles.crumbCurrent : ''}`}
-                onDragOver={(e) => {
-                  if (e.dataTransfer.types.includes('application/x-docshelf-item')) {
-                    e.preventDefault();
-                  }
-                }}
-                onDrop={(e) => void handleDropOnFolder(e, crumb.id)}
-              >
-                {crumb.name}
-              </Link>
-            </span>
-          ))}
-        </nav>
+      <div
+        className={`${styles.dropZone} ${fileDropActive ? styles.dropZoneActive : ''}`}
+        onDragOver={handlePageDragOver}
+        onDragLeave={handlePageDragLeave}
+        onDrop={(e) => void handlePageDrop(e)}
+      >
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".md,.markdown,.pdf,.docx,.epub"
+          multiple
+          hidden
+          onChange={(e) => void handleFileInputChange(e)}
+        />
+        <input
+          ref={dirInputRef}
+          type="file"
+          multiple
+          hidden
+          {...({ webkitdirectory: '' } as Record<string, string>)}
+          onChange={(e) => void handleFileInputChange(e)}
+        />
 
-        <div className={styles.controls}>
-          <div className={styles.searchBox}>
-            <Search size={16} className={styles.searchIcon} />
-            <input
-              type="search"
-              className={styles.searchInput}
-              placeholder="Search library..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search library by name"
-            />
-            {searchQuery ? (
-              <button
-                type="button"
-                className={styles.clearBtn}
-                onClick={() => setSearchQuery('')}
-                aria-label="Clear search"
-              >
-                <X size={14} />
-              </button>
-            ) : null}
-          </div>
-
-          <div className={styles.viewToggle} role="group" aria-label="Layout view">
-            <Button
-              variant={settings.libraryView === 'grid' ? 'secondary' : 'ghost'}
-              size="sm"
-              iconOnly
-              onClick={() => setLibraryView('grid')}
-              aria-label="Grid view"
-              aria-pressed={settings.libraryView === 'grid'}
+        <div className={styles.toolbar}>
+          <nav className={styles.breadcrumbs} aria-label="Breadcrumb">
+            <Link
+              to="/"
+              className={`${styles.crumb} ${!currentFolderId ? styles.crumbCurrent : ''}`}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('application/x-docshelf-item')) {
+                  e.preventDefault();
+                }
+              }}
+              onDrop={(e) => void handleDropOnFolder(e, null)}
             >
-              <LayoutGrid size={16} />
+              Library
+            </Link>
+            {breadcrumbs.map((crumb, idx) => (
+              <span key={crumb.id} className={styles.crumbPart}>
+                <ChevronRight size={15} className={styles.crumbSep} />
+                <Link
+                  to={`/folder/${crumb.id}`}
+                  className={`${styles.crumb} ${idx === breadcrumbs.length - 1 ? styles.crumbCurrent : ''}`}
+                  onDragOver={(e) => {
+                    if (e.dataTransfer.types.includes('application/x-docshelf-item')) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onDrop={(e) => void handleDropOnFolder(e, crumb.id)}
+                >
+                  {crumb.name}
+                </Link>
+              </span>
+            ))}
+          </nav>
+
+          <div className={styles.controls}>
+            <div className={styles.searchBox}>
+              <Search size={16} className={styles.searchIcon} />
+              <input
+                type="search"
+                className={styles.searchInput}
+                placeholder="Search library..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                aria-label="Search library by name"
+              />
+              {searchQuery ? (
+                <button
+                  type="button"
+                  className={styles.clearBtn}
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Clear search"
+                >
+                  <X size={14} />
+                </button>
+              ) : null}
+            </div>
+
+            <div className={styles.viewToggle} role="group" aria-label="Layout view">
+              <Button
+                variant={settings.libraryView === 'grid' ? 'secondary' : 'ghost'}
+                size="sm"
+                iconOnly
+                onClick={() => setLibraryView('grid')}
+                aria-label="Grid view"
+                aria-pressed={settings.libraryView === 'grid'}
+              >
+                <LayoutGrid size={16} />
+              </Button>
+              <Button
+                variant={settings.libraryView === 'list' ? 'secondary' : 'ghost'}
+                size="sm"
+                iconOnly
+                onClick={() => setLibraryView('list')}
+                aria-label="List view"
+                aria-pressed={settings.libraryView === 'list'}
+              >
+                <List size={16} />
+              </Button>
+            </div>
+
+            <Button variant="secondary" size="sm" onClick={() => fileInputRef.current?.click()}>
+              <Upload size={16} />
+              <span>Import Files</span>
             </Button>
-            <Button
-              variant={settings.libraryView === 'list' ? 'secondary' : 'ghost'}
-              size="sm"
-              iconOnly
-              onClick={() => setLibraryView('list')}
-              aria-label="List view"
-              aria-pressed={settings.libraryView === 'list'}
-            >
-              <List size={16} />
+            <Button variant="secondary" size="sm" onClick={() => void handleImportFolderClick()}>
+              <FolderOpen size={16} />
+              <span>Import Folder</span>
+            </Button>
+            <Button variant="secondary" size="sm" onClick={openNewFolder}>
+              <FolderPlus size={16} />
+              <span>New Folder</span>
+            </Button>
+            <Button variant="primary" size="sm" onClick={openNewDoc}>
+              <FilePlus2 size={16} />
+              <span>New Doc</span>
             </Button>
           </div>
-
-          <Button variant="secondary" size="sm" onClick={openNewFolder}>
-            <FolderPlus size={16} />
-            <span>New Folder</span>
-          </Button>
-          <Button variant="primary" size="sm" onClick={openNewDoc}>
-            <FilePlus2 size={16} />
-            <span>New Doc</span>
-          </Button>
         </div>
+
+        <ImportQueueBar status={importStatus} onDismiss={() => setImportStatus(null)} />
+
+        {error || actionError ? (
+          <div className={styles.bannerError} role="alert">
+            {error ?? actionError}
+          </div>
+        ) : null}
+
+        {loading ? (
+          <div className={styles.empty}>Loading library...</div>
+        ) : folders.length === 0 && docs.length === 0 ? (
+          <div className={styles.empty}>
+            <p className={styles.emptyTitle}>
+              {searchQuery.trim() ? 'No matching items found' : 'This folder is empty'}
+            </p>
+            <p className={styles.emptySub}>
+              {searchQuery.trim()
+                ? 'Try a different keyword.'
+                : 'Drag and drop PDF, MD, DOCX, or EPUB files here, or use the buttons above.'}
+            </p>
+          </div>
+        ) : (
+          <div className={settings.libraryView === 'grid' ? styles.grid : styles.list}>
+            {folders.map(renderFolderCard)}
+            {docs.map(renderDocCard)}
+          </div>
+        )}
       </div>
-
-      {error || actionError ? (
-        <div className={styles.bannerError} role="alert">
-          {error ?? actionError}
-        </div>
-      ) : null}
-
-      {loading ? (
-        <div className={styles.empty}>Loading library...</div>
-      ) : folders.length === 0 && docs.length === 0 ? (
-        <div className={styles.empty}>
-          <p className={styles.emptyTitle}>
-            {searchQuery.trim() ? 'No matching items found' : 'This folder is empty'}
-          </p>
-          <p className={styles.emptySub}>
-            {searchQuery.trim()
-              ? 'Try a different keyword.'
-              : 'Create a folder or new Markdown document to get started.'}
-          </p>
-        </div>
-      ) : (
-        <div className={settings.libraryView === 'grid' ? styles.grid : styles.list}>
-          {folders.map(renderFolderCard)}
-          {docs.map(renderDocCard)}
-        </div>
-      )}
 
       <Dialog
         open={modal?.type === 'new-folder' || modal?.type === 'new-doc' || modal?.type === 'rename'}
@@ -454,7 +561,8 @@ export function LibraryPage({ onOpenGlobalSearch }: LibraryPageProps) {
         }
       >
         <p className={styles.confirmText}>
-          Are you sure you want to delete <strong>{modal?.type === 'delete' ? modal.name : ''}</strong>?
+          Are you sure you want to delete{' '}
+          <strong>{modal?.type === 'delete' ? modal.name : ''}</strong>?
           {modal?.type === 'delete' && modal.kind === 'folder'
             ? ' All nested folders and documents inside it will also be deleted.'
             : ' Its annotations will also be removed.'}
