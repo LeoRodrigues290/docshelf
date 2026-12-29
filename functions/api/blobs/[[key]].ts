@@ -25,7 +25,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ env, params }) => {
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Cross-Origin-Resource-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'private, max-age=31536000, immutable',
+      'Cache-Control': 'private, no-store',
     },
   });
 };
