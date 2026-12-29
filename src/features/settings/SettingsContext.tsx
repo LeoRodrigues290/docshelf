@@ -1,9 +1,13 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import {
-  applySettingsToDocument,
-  loadSettings,
-  saveSettings,
-} from './settingsStore';
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { applySettingsToDocument, loadSettings, saveSettings } from './settingsStore';
 import {
   FONT_SIZE_MAX,
   FONT_SIZE_MIN,

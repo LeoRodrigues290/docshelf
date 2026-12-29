@@ -1,9 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import {
-  applySettingsToDocument,
-  loadSettings,
-  saveSettings,
-} from './settingsStore';
+import { applySettingsToDocument, loadSettings, saveSettings } from './settingsStore';
 import { DEFAULT_SETTINGS } from './types';
 
 describe('settingsStore', () => {

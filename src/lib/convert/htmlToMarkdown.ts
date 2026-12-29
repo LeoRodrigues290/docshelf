@@ -19,9 +19,7 @@ function getTurndown(): TurndownService {
       if (node.nodeName !== 'A') return false;
       const href = (node.getAttribute('href') ?? '').trim().toLowerCase();
       return (
-        href.startsWith('javascript:') ||
-        href.startsWith('vbscript:') ||
-        href.startsWith('data:')
+        href.startsWith('javascript:') || href.startsWith('vbscript:') || href.startsWith('data:')
       );
     },
     replacement(content) {
@@ -38,5 +36,8 @@ export function sanitizeAndConvertHtml(html: string): string {
     FORBID_ATTR: ['style', 'onerror', 'onload', 'onclick'],
     ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|docshelf-asset):|[^a-z]|[a-z+.-]+(?:[^a-z+.-:]|$))/i,
   });
-  return getTurndown().turndown(clean).replace(/\n{3,}/g, '\n\n').trim();
+  return getTurndown()
+    .turndown(clean)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }

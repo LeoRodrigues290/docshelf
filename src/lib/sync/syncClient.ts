@@ -100,7 +100,10 @@ export async function runSync(fetchImpl: typeof fetch = fetch): Promise<SyncResu
   const remote = (await pullRes.json()) as RemoteSyncResponse;
   let pulledCount = 0;
 
-  const tx = db.transaction(['folders', 'docs', 'sections', 'annotations', 'progress'], 'readwrite');
+  const tx = db.transaction(
+    ['folders', 'docs', 'sections', 'annotations', 'progress'],
+    'readwrite',
+  );
 
   for (const r of remote.folders ?? []) {
     const local = await tx.objectStore('folders').get(r.id);
@@ -147,5 +150,9 @@ export async function runSync(fetchImpl: typeof fetch = fetch): Promise<SyncResu
   const nextCursor = typeof remote.serverTime === 'number' ? remote.serverTime : Date.now();
   await setMeta(CURSOR_KEY, nextCursor);
 
-  return { pushed: pushedCount + uploadedBlobIds.length, pulled: pulledCount, serverTime: nextCursor };
+  return {
+    pushed: pushedCount + uploadedBlobIds.length,
+    pulled: pulledCount,
+    serverTime: nextCursor,
+  };
 }

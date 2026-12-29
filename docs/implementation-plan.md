@@ -12,12 +12,12 @@ Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into 
 - **Unified annotation model** using resilient W3C-style text anchors (offsets + exact quote + surrounding context) rather than brittle coordinate overlays.
 - **Editable documents** regardless of source format, while preserving the original binary asset for download and read-only original PDF viewing.
 
-| Format | Conversion Pipeline | Notes |
-| --- | --- | --- |
-| `.md` | Direct parse + section splitting by headings | Lossless |
-| `.docx` | `mammoth` (HTML) → `DOMPurify` → `turndown` (GFM) | Preserves headings, lists, tables, and embedded images |
-| `.epub` | `jszip` → OPF/spine/TOC → `DOMPurify` → `turndown` | Chapter-level sections and embedded assets |
-| `.pdf` | `pdfjs-dist` text extraction + layout heuristics | Detects headings by font size, rejoins hyphenated lines, strips repeated headers/footers. Scanned image-only PDFs fall back to read-only Original view (OCR out of scope for v1). |
+| Format  | Conversion Pipeline                                | Notes                                                                                                                                                                             |
+| ------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.md`   | Direct parse + section splitting by headings       | Lossless                                                                                                                                                                          |
+| `.docx` | `mammoth` (HTML) → `DOMPurify` → `turndown` (GFM)  | Preserves headings, lists, tables, and embedded images                                                                                                                            |
+| `.epub` | `jszip` → OPF/spine/TOC → `DOMPurify` → `turndown` | Chapter-level sections and embedded assets                                                                                                                                        |
+| `.pdf`  | `pdfjs-dist` text extraction + layout heuristics   | Detects headings by font size, rejoins hyphenated lines, strips repeated headers/footers. Scanned image-only PDFs fall back to read-only Original view (OCR out of scope for v1). |
 
 ### Data Model
 
@@ -37,13 +37,13 @@ Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into 
 
 ### Desktop & Mobile UX
 
-| Interaction | Desktop (`hover: hover`) | Mobile / Touch (`pointer: coarse`) |
-| --- | --- | --- |
-| Selection detection | Debounced `selectionchange` | Debounced `selectionchange` |
-| Create annotation | Floating pencil action anchored near selection end | Fixed bottom action bar (colors + Note), avoiding native OS selection menu overlap |
-| View annotation | Hover preview; click to pin with Edit/Delete | Tap highlight to open bottom sheet |
-| Editor | Split pane (editor + live preview) | Tabbed Edit / Preview |
-| File import | File picker, drag-and-drop, directory picker with fallback | Multi-file picker |
+| Interaction         | Desktop (`hover: hover`)                                   | Mobile / Touch (`pointer: coarse`)                                                 |
+| ------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Selection detection | Debounced `selectionchange`                                | Debounced `selectionchange`                                                        |
+| Create annotation   | Floating pencil action anchored near selection end         | Fixed bottom action bar (colors + Note), avoiding native OS selection menu overlap |
+| View annotation     | Hover preview; click to pin with Edit/Delete               | Tap highlight to open bottom sheet                                                 |
+| Editor              | Split pane (editor + live preview)                         | Tabbed Edit / Preview                                                              |
+| File import         | File picker, drag-and-drop, directory picker with fallback | Multi-file picker                                                                  |
 
 ### Visual Comfort
 
@@ -60,15 +60,15 @@ Imported files (`.md`, `.pdf`, `.docx`, `.epub`) are parsed and normalized into 
 
 ## Implementation Phases
 
-| Phase | Deliverable |
-| --- | --- |
-| 0. Foundation | Project scaffold, TypeScript, ESLint/Prettier, CI workflow, themes, self-hosted fonts, responsive shell, routing |
-| 1. Data Layer | Domain types, IndexedDB schema & migrations, repository layer, unit tests |
-| 2. Library | Drive-style home (grid/list), folder CRUD, move dialog, breadcrumbs, search, context menus |
-| 3. Import & Conversion | Web Worker pipeline, MD/DOCX/EPUB/PDF converters, image extraction, import queue, drag-and-drop, directory picker |
-| 4. Reader | Section-based reader, typography/theme toolbar, TOC, reading progress, read-only Original PDF viewer |
-| 5. Annotations | Desktop/mobile selection controller, resilient text anchoring, highlight rendering, tooltip/bottom sheet, side panel, global search, JSON export/import |
-| 6. Editor | CodeMirror 6 Markdown editor, live preview, section save with annotation re-anchoring & orphan handling, Markdown download |
-| 7. Sync Backend | Cloudflare Pages Functions, D1 SQL migrations, R2 blob endpoints, Access JWT verification, outbox sync client, local `wrangler` verification |
-| 8. PWA & Polish | Web manifest & offline caching, storage persistence, Playwright desktop + mobile e2e tests, concise README |
-| 9. Deployment | Connect repository to Cloudflare Pages, provision D1/R2, configure Cloudflare Access (deferred until user triggers deployment) |
+| Phase                  | Deliverable                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0. Foundation          | Project scaffold, TypeScript, ESLint/Prettier, CI workflow, themes, self-hosted fonts, responsive shell, routing                                        |
+| 1. Data Layer          | Domain types, IndexedDB schema & migrations, repository layer, unit tests                                                                               |
+| 2. Library             | Drive-style home (grid/list), folder CRUD, move dialog, breadcrumbs, search, context menus                                                              |
+| 3. Import & Conversion | Web Worker pipeline, MD/DOCX/EPUB/PDF converters, image extraction, import queue, drag-and-drop, directory picker                                       |
+| 4. Reader              | Section-based reader, typography/theme toolbar, TOC, reading progress, read-only Original PDF viewer                                                    |
+| 5. Annotations         | Desktop/mobile selection controller, resilient text anchoring, highlight rendering, tooltip/bottom sheet, side panel, global search, JSON export/import |
+| 6. Editor              | CodeMirror 6 Markdown editor, live preview, section save with annotation re-anchoring & orphan handling, Markdown download                              |
+| 7. Sync Backend        | Cloudflare Pages Functions, D1 SQL migrations, R2 blob endpoints, Access JWT verification, outbox sync client, local `wrangler` verification            |
+| 8. PWA & Polish        | Web manifest & offline caching, storage persistence, Playwright desktop + mobile e2e tests, concise README                                              |
+| 9. Deployment          | Connect repository to Cloudflare Pages, provision D1/R2, configure Cloudflare Access (deferred until user triggers deployment)                          |

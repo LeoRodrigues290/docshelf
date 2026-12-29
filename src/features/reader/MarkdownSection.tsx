@@ -19,7 +19,11 @@ function safeUrlTransform(url: string): string {
   if (trimmed.startsWith('#') || trimmed.startsWith('/')) return trimmed;
   try {
     const parsed = new URL(trimmed, 'https://docshelf.local');
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+    if (
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'mailto:'
+    ) {
       return trimmed;
     }
   } catch {

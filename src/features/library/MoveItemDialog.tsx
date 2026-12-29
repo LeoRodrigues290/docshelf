@@ -59,7 +59,9 @@ export function MoveItemDialog({
       byParent.set(f.parentId, list);
     }
 
-    const result: FolderOption[] = [{ id: null, name: 'Library (Root)', depth: 0, disabled: false }];
+    const result: FolderOption[] = [
+      { id: null, name: 'Library (Root)', depth: 0, disabled: false },
+    ];
 
     function walk(parentId: string | null, depth: number) {
       const children = byParent.get(parentId) ?? [];

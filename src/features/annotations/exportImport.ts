@@ -1,4 +1,9 @@
-import { createAnnotation, listAllAnnotations, listAllDocs, updateAnnotation } from '@/lib/db/repositories';
+import {
+  createAnnotation,
+  listAllAnnotations,
+  listAllDocs,
+  updateAnnotation,
+} from '@/lib/db/repositories';
 import type { Annotation, HighlightColor } from '@/lib/db/types';
 
 export interface ExportedAnnotationItem {

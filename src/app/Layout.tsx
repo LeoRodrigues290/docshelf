@@ -1,6 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { BookOpen, Minus, Plus, RefreshCw, Search, SlidersHorizontal, Sun, Moon, BookMarked } from 'lucide-react';
+import {
+  BookOpen,
+  Minus,
+  Plus,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Sun,
+  Moon,
+  BookMarked,
+} from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { useSettings } from '@/features/settings/SettingsContext';

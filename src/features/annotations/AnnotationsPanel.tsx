@@ -23,17 +23,13 @@ export function AnnotationsPanel({
 }: AnnotationsPanelProps) {
   const [filter, setFilter] = useState('');
 
-  const sectionTitleMap = useMemo(
-    () => new Map(sections.map((s) => [s.id, s.title])),
-    [sections],
-  );
+  const sectionTitleMap = useMemo(() => new Map(sections.map((s) => [s.id, s.title])), [sections]);
 
   const filtered = useMemo(() => {
     const q = filter.trim().toLowerCase();
     if (!q) return annotations;
     return annotations.filter(
-      (a) =>
-        a.note.toLowerCase().includes(q) || a.anchor.quote.toLowerCase().includes(q),
+      (a) => a.note.toLowerCase().includes(q) || a.anchor.quote.toLowerCase().includes(q),
     );
   }, [annotations, filter]);
 
@@ -43,7 +39,13 @@ export function AnnotationsPanel({
     <aside className={styles.panel} aria-label="Document annotations">
       <div className={styles.header}>
         <h2 className={styles.title}>Annotations ({annotations.length})</h2>
-        <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close annotations panel">
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          onClick={onClose}
+          aria-label="Close annotations panel"
+        >
           <X size={16} />
         </Button>
       </div>
@@ -67,11 +69,7 @@ export function AnnotationsPanel({
         <ul className={styles.list}>
           {filtered.map((ann) => (
             <li key={ann.id} className={styles.card}>
-              <button
-                type="button"
-                className={styles.cardBtn}
-                onClick={() => onJump(ann)}
-              >
+              <button type="button" className={styles.cardBtn} onClick={() => onJump(ann)}>
                 <div className={styles.cardTop}>
                   <span className={styles.colorBar} data-color={ann.color} />
                   <span className={styles.sectionLabel}>

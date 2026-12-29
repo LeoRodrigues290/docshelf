@@ -90,8 +90,14 @@ export function resolveAnchor(fullText: string, anchor: TextAnchor): ResolvedAnc
     anchor.end <= fullText.length &&
     fullText.slice(anchor.start, anchor.end) === anchor.quote
   ) {
-    const actualPrefix = fullText.slice(Math.max(0, anchor.start - anchor.prefix.length), anchor.start);
-    const actualSuffix = fullText.slice(anchor.end, Math.min(fullText.length, anchor.end + anchor.suffix.length));
+    const actualPrefix = fullText.slice(
+      Math.max(0, anchor.start - anchor.prefix.length),
+      anchor.start,
+    );
+    const actualSuffix = fullText.slice(
+      anchor.end,
+      Math.min(fullText.length, anchor.end + anchor.suffix.length),
+    );
     const prefixMatches = !anchor.prefix || actualPrefix === anchor.prefix;
     const suffixMatches = !anchor.suffix || actualSuffix === anchor.suffix;
     if (prefixMatches && suffixMatches) {
@@ -150,7 +156,10 @@ export function resolveAnchor(fullText: string, anchor: TextAnchor): ResolvedAnc
     // 4. Local sliding-window trigram search around original offset for minor edits.
     if (normQuote.length <= MAX_FUZZY_QUOTE_LENGTH && normQuote.length >= 6) {
       const windowRadius = 600;
-      const searchStart = Math.max(0, Math.min(anchor.start, normText.normalized.length) - windowRadius);
+      const searchStart = Math.max(
+        0,
+        Math.min(anchor.start, normText.normalized.length) - windowRadius,
+      );
       const searchEnd = Math.min(
         normText.normalized.length,
         Math.max(anchor.end, searchStart) + windowRadius,

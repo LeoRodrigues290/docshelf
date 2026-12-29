@@ -206,7 +206,13 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const statements: D1PreparedStatement[] = [];
 
   for (const f of (body.folders ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (!f?.id || typeof f.name !== 'string' || !isFiniteNum(f.createdAt) || !isFiniteNum(f.updatedAt)) continue;
+    if (
+      !f?.id ||
+      typeof f.name !== 'string' ||
+      !isFiniteNum(f.createdAt) ||
+      !isFiniteNum(f.updatedAt)
+    )
+      continue;
     statements.push(
       env.DB.prepare(
         `INSERT INTO folders (id, parent_id, name, created_at, updated_at, deleted_at)
@@ -217,12 +223,25 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
            updated_at = excluded.updated_at,
            deleted_at = excluded.deleted_at
          WHERE excluded.updated_at >= folders.updated_at`,
-      ).bind(f.id, f.parentId ?? null, f.name.slice(0, 200), f.createdAt, f.updatedAt, f.deletedAt ?? null),
+      ).bind(
+        f.id,
+        f.parentId ?? null,
+        f.name.slice(0, 200),
+        f.createdAt,
+        f.updatedAt,
+        f.deletedAt ?? null,
+      ),
     );
   }
 
   for (const d of (body.docs ?? []).slice(0, MAX_BATCH_SIZE)) {
-    if (!d?.id || !VALID_SOURCE_TYPES.has(d.sourceType) || !isFiniteNum(d.createdAt) || !isFiniteNum(d.updatedAt)) continue;
+    if (
+      !d?.id ||
+      !VALID_SOURCE_TYPES.has(d.sourceType) ||
+      !isFiniteNum(d.createdAt) ||
+      !isFiniteNum(d.updatedAt)
+    )
+      continue;
     statements.push(
       env.DB.prepare(
         `INSERT INTO docs (id, folder_id, title, source_type, original_name, original_size, content_version, sections_json, has_original, created_at, updated_at, deleted_at)

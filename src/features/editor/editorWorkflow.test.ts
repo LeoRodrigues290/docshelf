@@ -17,7 +17,8 @@ describe('editor markdown save and re-anchoring workflow', () => {
   });
 
   it('re-anchors surviving highlights and marks deleted passages orphaned after editing', async () => {
-    const originalMd = '# Chapter\n\nKeep this **important clause** intact. Remove this old sentence.';
+    const originalMd =
+      '# Chapter\n\nKeep this **important clause** intact. Remove this old sentence.';
     const doc = await createDocWithContent({
       folderId: null,
       title: 'Contract',
@@ -59,7 +60,8 @@ describe('editor markdown save and re-anchoring workflow', () => {
       color: 'pink',
     });
 
-    const editedMd = '# Chapter\n\nAdded new opening paragraph.\n\nKeep this **important clause** intact.';
+    const editedMd =
+      '# Chapter\n\nAdded new opening paragraph.\n\nKeep this **important clause** intact.';
     await saveSectionMarkdown(doc.id, sectionId, editedMd);
 
     const editedPlain = markdownToPlainText(editedMd);

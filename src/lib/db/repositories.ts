@@ -148,7 +148,12 @@ export async function deleteFolder(id: string): Promise<void> {
   while (expanded) {
     expanded = false;
     for (const f of allFolders) {
-      if (!f.deletedAt && f.parentId && toDeleteFolders.has(f.parentId) && !toDeleteFolders.has(f.id)) {
+      if (
+        !f.deletedAt &&
+        f.parentId &&
+        toDeleteFolders.has(f.parentId) &&
+        !toDeleteFolders.has(f.id)
+      ) {
         toDeleteFolders.add(f.id);
         expanded = true;
       }

@@ -79,10 +79,7 @@ export function useTextSelection(
       }
 
       const range = sel.getRangeAt(0);
-      if (
-        !container.contains(range.startContainer) ||
-        !container.contains(range.endContainer)
-      ) {
+      if (!container.contains(range.startContainer) || !container.contains(range.endContainer)) {
         return;
       }
 
@@ -110,7 +107,8 @@ export function useTextSelection(
       }
 
       const rects = range.getClientRects();
-      const targetRect = rects.length > 0 ? rects[rects.length - 1]! : range.getBoundingClientRect();
+      const targetRect =
+        rects.length > 0 ? rects[rects.length - 1]! : range.getBoundingClientRect();
       if (targetRect.width === 0 && targetRect.height === 0) {
         setSelection(null);
         return;

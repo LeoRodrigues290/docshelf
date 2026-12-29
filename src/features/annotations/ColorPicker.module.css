@@ -10,7 +10,9 @@
   border-radius: 50%;
   border: 2px solid rgba(0, 0, 0, 0.14);
   padding: 0;
-  transition: transform var(--transition-fast), border-color var(--transition-fast);
+  transition:
+    transform var(--transition-fast),
+    border-color var(--transition-fast);
 }
 
 .swatch:hover {
@@ -19,7 +21,9 @@
 
 .active {
   border-color: var(--text-primary);
-  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
+  box-shadow:
+    0 0 0 2px var(--bg-elevated),
+    0 0 0 4px var(--accent);
 }
 
 @media (pointer: coarse) {

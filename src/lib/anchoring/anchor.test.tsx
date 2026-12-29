@@ -2,11 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render } from '@testing-library/react';
 import { MarkdownSection } from '@/features/reader/MarkdownSection';
 import type { Annotation } from '@/lib/db/types';
-import {
-  createAnchorFromOffsets,
-  reanchorSectionAnnotations,
-  resolveAnchor,
-} from './anchor';
+import { createAnchorFromOffsets, reanchorSectionAnnotations, resolveAnchor } from './anchor';
 import { createRehypeHighlightsPlugin } from './rehypeHighlights';
 
 function makeAnn(partial: Partial<Annotation> & Pick<Annotation, 'anchor'>): Annotation {
@@ -48,11 +44,17 @@ describe('resilient text anchoring', () => {
   });
 
   it('re-anchors across minor inline edits via fuzzy matching and marks removed passages orphaned', () => {
-    const original = 'Distributed consensus protocols tolerate partial network partitions reliably.';
+    const original =
+      'Distributed consensus protocols tolerate partial network partitions reliably.';
     const start = original.indexOf('consensus protocols tolerate');
-    const anchor = createAnchorFromOffsets(original, start, start + 'consensus protocols tolerate'.length);
+    const anchor = createAnchorFromOffsets(
+      original,
+      start,
+      start + 'consensus protocols tolerate'.length,
+    );
 
-    const minorEdit = 'Distributed consensus protocol tolerates partial network partitions reliably.';
+    const minorEdit =
+      'Distributed consensus protocol tolerates partial network partitions reliably.';
     const updated = reanchorSectionAnnotations(minorEdit, [makeAnn({ anchor })]);
     expect(updated[0]!.status).toBe('anchored');
 

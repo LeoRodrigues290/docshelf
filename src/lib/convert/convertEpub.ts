@@ -184,7 +184,10 @@ export async function convertEpubFile(
       `Chapter ${sections.length + 1}`;
 
     sections.push({ title: heading, markdown });
-    onProgress?.(0.2 + ((i + 1) / Math.max(1, spineIds.length)) * 0.78, `Chapter ${i + 1}/${spineIds.length}`);
+    onProgress?.(
+      0.2 + ((i + 1) / Math.max(1, spineIds.length)) * 0.78,
+      `Chapter ${i + 1}/${spineIds.length}`,
+    );
 
     // Yield to keep UI responsive on large books.
     await new Promise((r) => setTimeout(r, 0));

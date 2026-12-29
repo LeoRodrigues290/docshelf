@@ -20,14 +20,14 @@ npm run dev
 
 ## Scripts
 
-| Command | Description |
-| --- | --- |
-| `npm run dev` | Start local development server |
-| `npm run build` | Type-check and build production bundle |
-| `npm run preview` | Preview production build locally |
+| Command             | Description                                         |
+| ------------------- | --------------------------------------------------- |
+| `npm run dev`       | Start local development server                      |
+| `npm run build`     | Type-check and build production bundle              |
+| `npm run preview`   | Preview production build locally                    |
 | `npm run typecheck` | Run TypeScript checks (app, tooling, and functions) |
-| `npm run lint` | Run ESLint |
-| `npm test` | Run Vitest suite |
+| `npm run lint`      | Run ESLint                                          |
+| `npm test`          | Run Vitest suite                                    |
 
 ## Cloudflare Deployment (Optional)
 

@@ -16,12 +16,7 @@ interface SelectionToolbarProps {
   onDismiss: () => void;
 }
 
-export function SelectionToolbar({
-  selection,
-  isTouch,
-  onSave,
-  onDismiss,
-}: SelectionToolbarProps) {
+export function SelectionToolbar({ selection, isTouch, onSave, onDismiss }: SelectionToolbarProps) {
   const [composerOpen, setComposerOpen] = useState(false);
   const [draftAnchor, setDraftAnchor] = useState<TextAnchor | null>(null);
   const [draftRect, setDraftRect] = useState<DOMRect | null>(null);
@@ -100,7 +95,9 @@ export function SelectionToolbar({
   const composerForm = draftAnchor ? (
     <form className={styles.form} onSubmit={(e) => void handleSubmit(e)}>
       <blockquote className={styles.quote}>
-        “{draftAnchor.quote.length > 160 ? `${draftAnchor.quote.slice(0, 160)}…` : draftAnchor.quote}”
+        “
+        {draftAnchor.quote.length > 160 ? `${draftAnchor.quote.slice(0, 160)}…` : draftAnchor.quote}
+        ”
       </blockquote>
       <textarea
         className={styles.textarea}
@@ -146,7 +143,13 @@ export function SelectionToolbar({
               <Pencil size={15} />
               <span>Annotate</span>
             </Button>
-            <Button variant="ghost" size="sm" iconOnly onClick={onDismiss} aria-label="Cancel selection">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              onClick={onDismiss}
+              aria-label="Cancel selection"
+            >
               <X size={18} />
             </Button>
           </div>

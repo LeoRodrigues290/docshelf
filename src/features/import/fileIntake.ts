@@ -37,7 +37,10 @@ interface WindowWithDirectoryPicker extends Window {
 }
 
 export function supportsDirectoryPicker(): boolean {
-  return typeof window !== 'undefined' && typeof (window as WindowWithDirectoryPicker).showDirectoryPicker === 'function';
+  return (
+    typeof window !== 'undefined' &&
+    typeof (window as WindowWithDirectoryPicker).showDirectoryPicker === 'function'
+  );
 }
 
 export async function pickDirectoryFiles(): Promise<IntakeFileEntry[]> {

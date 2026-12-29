@@ -35,7 +35,13 @@ export function ImportQueueBar({ status, onDismiss }: ImportQueueBarProps) {
           ) : null}
         </div>
         {status.done ? (
-          <Button variant="ghost" size="sm" iconOnly onClick={onDismiss} aria-label="Dismiss import status">
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={onDismiss}
+            aria-label="Dismiss import status"
+          >
             <X size={16} />
           </Button>
         ) : null}

@@ -21,7 +21,8 @@ let cachedCerts: { domain: string; fetchedAt: number; keys: JwkKey[] } | null = 
 const CERT_CACHE_TTL_MS = 10 * 60 * 1000;
 
 function base64UrlToBytes(input: string): Uint8Array {
-  const padded = input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
+  const padded =
+    input.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (input.length % 4)) % 4);
   const bin = atob(padded);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
@@ -30,7 +31,11 @@ function base64UrlToBytes(input: string): Uint8Array {
 
 async function fetchAccessKeys(teamDomain: string): Promise<JwkKey[]> {
   const now = Date.now();
-  if (cachedCerts && cachedCerts.domain === teamDomain && now - cachedCerts.fetchedAt < CERT_CACHE_TTL_MS) {
+  if (
+    cachedCerts &&
+    cachedCerts.domain === teamDomain &&
+    now - cachedCerts.fetchedAt < CERT_CACHE_TTL_MS
+  ) {
     return cachedCerts.keys;
   }
   const cleanDomain = teamDomain.replace(/^https?:\/\//, '').replace(/\/+$/, '');
@@ -70,7 +75,9 @@ export async function verifyAccessRequest(
   try {
     const [headerB64, payloadB64, sigB64] = parts as [string, string, string];
     const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(headerB64))) as JwtHeader;
-    const payload = JSON.parse(new TextDecoder().decode(base64UrlToBytes(payloadB64))) as JwtPayload;
+    const payload = JSON.parse(
+      new TextDecoder().decode(base64UrlToBytes(payloadB64)),
+    ) as JwtPayload;
 
     if (header.alg !== 'RS256' || !header.kid) {
       return { ok: false, status: 401, reason: 'Unsupported token algorithm' };

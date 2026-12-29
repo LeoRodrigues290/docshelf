@@ -112,8 +112,7 @@ export default function EditorPage({ onOpenGlobalSearch }: EditorPageProps) {
 
       const sectionAnns = annotations.filter((a) => a.sectionId === activeSection.id);
       if (sectionAnns.length > 0) {
-        const renderedText =
-          previewRef.current?.textContent?.trim() || markdownToPlainText(draft);
+        const renderedText = previewRef.current?.textContent?.trim() || markdownToPlainText(draft);
         const reanchored = reanchorSectionAnnotations(renderedText, sectionAnns);
         await bulkUpdateAnnotations(reanchored);
         const refreshed = await listAnnotationsByDoc(docId);
@@ -236,7 +235,9 @@ export default function EditorPage({ onOpenGlobalSearch }: EditorPageProps) {
           </div>
 
           <div className={styles.panes}>
-            <div className={`${styles.editorPane} ${mobileTab !== 'edit' ? styles.hideMobile : ''}`}>
+            <div
+              className={`${styles.editorPane} ${mobileTab !== 'edit' ? styles.hideMobile : ''}`}
+            >
               <CodeMirrorEditor
                 key={activeSection.id}
                 value={draft}
