@@ -44,7 +44,8 @@ npm run dev:full
 1. Create a D1 database and apply every file in `migrations/`, in order. Create a private R2 bucket.
 2. Connect the repository to **Cloudflare Pages** with build command `npm run build` and output directory `dist`.
 3. In the Pages project settings, bind the database as `DB` and the bucket as `BUCKET`.
-4. Protect the domain with **Cloudflare Access** (a one-time PIN by email works without passwords) and set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` as environment variables. The API rejects every request until both are set.
+4. Protect the site with one self-hosted **Cloudflare Access** application that covers both `<project>.pages.dev` and `*.<project>.pages.dev`, so previews are private too. A one-time PIN by email works without passwords.
+5. Set `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD` as environment variables and redeploy. The API rejects every request until both are set.
 
 ## License
 
