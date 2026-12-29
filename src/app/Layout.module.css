@@ -38,6 +38,8 @@
   font-weight: 700;
   font-size: 1.05rem;
   letter-spacing: -0.01em;
+  justify-content: center;
+  min-width: var(--control-sm);
   min-height: var(--control-sm);
   padding: 0 4px;
 }
@@ -58,7 +60,7 @@
   border: none;
   background: transparent;
   color: var(--text-secondary);
-  min-height: calc(var(--control-sm) - 6px);
+  min-height: var(--control-sm);
   padding: 0 8px;
   border-radius: 4px;
   font-size: 0.82rem;

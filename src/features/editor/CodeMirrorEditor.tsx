@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { markdown } from '@codemirror/lang-markdown';
-import { syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language';
+import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView, keymap, lineNumbers, placeholder as cmPlaceholder } from '@codemirror/view';
+import { tags } from '@lezer/highlight';
 import styles from './CodeMirrorEditor.module.css';
 
 interface CodeMirrorEditorProps {
@@ -44,6 +45,15 @@ const editorTheme = EditorView.theme({
   },
 });
 
+const highlightStyle = HighlightStyle.define([
+  { tag: tags.heading, fontWeight: '700' },
+  { tag: tags.strong, fontWeight: '700' },
+  { tag: tags.emphasis, fontStyle: 'italic' },
+  { tag: tags.strikethrough, textDecoration: 'line-through' },
+  { tag: [tags.link, tags.url, tags.monospace], color: 'var(--accent)' },
+  { tag: [tags.processingInstruction, tags.quote], color: 'var(--text-secondary)' },
+]);
+
 export function CodeMirrorEditor({ value, onChange, onSave }: CodeMirrorEditorProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -73,7 +83,7 @@ export function CodeMirrorEditor({ value, onChange, onSave }: CodeMirrorEditorPr
         lineNumbers(),
         history(),
         markdown(),
-        syntaxHighlighting(defaultHighlightStyle),
+        syntaxHighlighting(highlightStyle),
         EditorView.lineWrapping,
         editorTheme,
         cmPlaceholder('Start writing Markdown...'),
