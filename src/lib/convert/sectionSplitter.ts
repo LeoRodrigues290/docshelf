@@ -1,6 +1,7 @@
 import type { ConvertedSection } from './types';
 
 const LARGE_DOC_THRESHOLD = 18_000;
+const MAX_SECTION_CHARS = 200_000;
 
 export function splitMarkdownIntoSections(
   markdown: string,
@@ -58,4 +59,40 @@ export function splitMarkdownIntoSections(
     return { title, sections: [{ title, markdown: normalized }] };
   }
   return { title, sections };
+}
+
+function splitText(text: string, maxChars: number): string[] {
+  const parts: string[] = [];
+  let buffer = '';
+  let inFence = false;
+  for (const line of text.split('\n')) {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) inFence = !inFence;
+    const isBreak = buffer.length >= maxChars && line.trim() === '' && !inFence;
+    if (isBreak || buffer.length + line.length > maxChars * 2) {
+      parts.push(buffer.trim());
+      buffer = '';
+    }
+    let rest = line;
+    while (rest.length > maxChars * 2) {
+      parts.push(rest.slice(0, maxChars));
+      rest = rest.slice(maxChars);
+    }
+    buffer += `${rest}\n`;
+  }
+  parts.push(buffer.trim());
+  return parts.filter(Boolean);
+}
+
+/** Keeps every section small enough to render and sync comfortably. */
+export function splitOversizedSections(
+  sections: ConvertedSection[],
+  maxChars = MAX_SECTION_CHARS,
+): ConvertedSection[] {
+  return sections.flatMap((section) => {
+    if (section.markdown.length <= maxChars) return [section];
+    return splitText(section.markdown, maxChars).map((markdown, index) => ({
+      title: index === 0 ? section.title : `${section.title} (${index + 1})`,
+      markdown,
+    }));
+  });
 }

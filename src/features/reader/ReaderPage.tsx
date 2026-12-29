@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
@@ -15,34 +23,37 @@ import { Button } from '@/components/ui/Button';
 import { AnnotationsPanel } from '@/features/annotations/AnnotationsPanel';
 import { HighlightPopover } from '@/features/annotations/HighlightPopover';
 import { SelectionToolbar } from '@/features/annotations/SelectionToolbar';
+import { useSync } from '@/features/sync/SyncContext';
 import { useIsTouchDevice, useTextSelection } from '@/hooks/useTextSelection';
 import { createRehypeHighlightsPlugin } from '@/lib/anchoring/rehypeHighlights';
+import { originalBlobKey } from '@/lib/db/blobKeys';
 import {
   createAnnotation,
   deleteAnnotation,
   getDoc,
   getDocSections,
-  getOriginalBlob,
   getProgress,
   listAnnotationsByDoc,
   saveProgress,
   updateAnnotation,
 } from '@/lib/db/repositories';
 import type { Annotation, Doc, HighlightColor, Section, TextAnchor } from '@/lib/db/types';
+import { downloadBlob, downloadMarkdown } from '@/lib/download';
+import { resolveBlob } from '@/lib/sync/blobs';
 import { MarkdownSection } from './MarkdownSection';
 import { OriginalPdfViewer } from './OriginalPdfViewer';
-import { useDocAssets } from './useDocAssets';
 import styles from './ReaderPage.module.css';
 
-interface ReaderPageProps {
-  onOpenGlobalSearch?: () => void;
+function closestMark(target: EventTarget): HTMLElement | null {
+  return (target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
 }
 
-export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
+export function ReaderPage() {
   const { docId } = useParams<{ docId: string }>();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const isTouch = useIsTouchDevice();
+  const { revision } = useSync();
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [sections, setSections] = useState<Section[]>([]);
@@ -53,6 +64,7 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [activeMarkEl, setActiveMarkEl] = useState<HTMLElement | null>(null);
@@ -62,8 +74,6 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
   const hoverTimerRef = useRef<number | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const restoredOffsetRef = useRef<number | null>(null);
-
-  const assetUrls = useDocAssets(docId);
 
   const { selection, clearSelection } = useTextSelection(
     surfaceRef,
@@ -120,6 +130,27 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
       active = false;
     };
   }, [docId, searchParams]);
+
+  // Changes merged from another device are shown without moving the reading position.
+  useEffect(() => {
+    if (!docId || revision === 0) return;
+    let active = true;
+    void Promise.all([getDoc(docId), getDocSections(docId), listAnnotationsByDoc(docId)]).then(
+      ([latestDoc, latestSections, latestAnnotations]) => {
+        if (!active) return;
+        setNotFound(!latestDoc);
+        setDoc(latestDoc ?? null);
+        setSections(latestSections);
+        setAnnotations(latestAnnotations);
+        setActiveSectionId((current) =>
+          latestSections.some((s) => s.id === current) ? current : (latestSections[0]?.id ?? null),
+        );
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [docId, revision]);
 
   useEffect(() => {
     if (loading || restoredOffsetRef.current === null || viewMode !== 'reader') return;
@@ -249,36 +280,36 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
     }, 160);
   };
 
+  const showAnnotation = (mark: HTMLElement, pinned: boolean) => {
+    clearHoverTimer();
+    setActiveAnnotationId(mark.getAttribute('data-annotation-id'));
+    setActiveMarkEl(mark);
+    setPinnedPopover(pinned);
+  };
+
   const handleSurfaceMouseOver = (e: MouseEvent<HTMLDivElement>) => {
     if (isTouch || pinnedPopover) return;
-    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
-    if (!mark) return;
-    const id = mark.getAttribute('data-annotation-id');
-    if (!id) return;
-    clearHoverTimer();
-    setActiveAnnotationId(id);
-    setActiveMarkEl(mark);
+    const mark = closestMark(e.target);
+    if (mark) showAnnotation(mark, false);
   };
 
   const handleSurfaceMouseOut = (e: MouseEvent<HTMLDivElement>) => {
-    if (isTouch || pinnedPopover) return;
-    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
-    if (mark) {
-      scheduleHoverClose();
-    }
+    if (closestMark(e.target)) scheduleHoverClose();
   };
 
   const handleSurfaceClick = (e: MouseEvent<HTMLDivElement>) => {
-    const sel = window.getSelection();
-    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
-    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
-    if (!mark) return;
-    const id = mark.getAttribute('data-annotation-id');
-    if (!id) return;
-    clearHoverTimer();
-    setActiveAnnotationId(id);
-    setActiveMarkEl(mark);
-    setPinnedPopover(true);
+    const isSelectingText = window.getSelection()?.toString().trim();
+    if (isSelectingText) return;
+    const mark = closestMark(e.target);
+    if (mark) showAnnotation(mark, true);
+  };
+
+  const handleSurfaceKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const target = e.target as HTMLElement;
+    if (!target.matches('mark[data-annotation-id]')) return;
+    e.preventDefault();
+    showAnnotation(target, true);
   };
 
   const handleJumpToAnnotation = (ann: Annotation) => {
@@ -294,53 +325,16 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
 
   const handleDownloadOriginal = async () => {
     if (!doc) return;
-    const stored = await getOriginalBlob(doc);
-    if (!stored) return;
-    const url = URL.createObjectURL(stored.blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = doc.originalName;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleDownloadMarkdown = () => {
-    if (!doc || sections.length === 0) return;
-    const full = sections.map((s) => s.markdown).join('\n\n---\n\n');
-    const blob = new Blob([full], { type: 'text/markdown;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${doc.title}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
+    setDownloadError(null);
+    const blob = await resolveBlob(originalBlobKey(doc));
+    if (blob) downloadBlob(blob, doc.originalName);
+    else setDownloadError('The original file is not on this device. Connect and sync to get it.');
   };
 
   const backHref = doc?.folderId ? `/folder/${doc.folderId}` : '/';
 
   const headerActions = doc ? (
     <>
-      {doc.sourceType === 'pdf' && doc.hasOriginal ? (
-        <div className={styles.modeSwitch} role="group" aria-label="View mode">
-          <button
-            type="button"
-            className={`${styles.modeBtn} ${viewMode === 'reader' ? styles.modeBtnActive : ''}`}
-            onClick={() => setViewMode('reader')}
-            aria-pressed={viewMode === 'reader'}
-          >
-            Reader
-          </button>
-          <button
-            type="button"
-            className={`${styles.modeBtn} ${viewMode === 'original' ? styles.modeBtnActive : ''}`}
-            onClick={() => setViewMode('original')}
-            aria-pressed={viewMode === 'original'}
-          >
-            Original
-          </button>
-        </div>
-      ) : null}
-
       {sections.length > 1 && viewMode === 'reader' ? (
         <Button
           variant="ghost"
@@ -381,7 +375,7 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
   ) : null;
 
   return (
-    <Layout headerActions={headerActions} onOpenSearch={onOpenGlobalSearch}>
+    <Layout headerActions={headerActions}>
       {loading ? (
         <div className={styles.stateBox}>Loading document...</div>
       ) : notFound || !doc ? (
@@ -400,7 +394,36 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
             </Link>
             <h1 className={styles.docTitle}>{doc.title}</h1>
             <div className={styles.docActions}>
-              <Button variant="secondary" size="sm" onClick={handleDownloadMarkdown}>
+              {doc.sourceType === 'pdf' && doc.hasOriginal ? (
+                <div className={styles.modeSwitch} role="group" aria-label="View mode">
+                  <button
+                    type="button"
+                    className={`${styles.modeBtn} ${viewMode === 'reader' ? styles.modeBtnActive : ''}`}
+                    onClick={() => setViewMode('reader')}
+                    aria-pressed={viewMode === 'reader'}
+                  >
+                    Reader
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.modeBtn} ${viewMode === 'original' ? styles.modeBtnActive : ''}`}
+                    onClick={() => setViewMode('original')}
+                    aria-pressed={viewMode === 'original'}
+                  >
+                    Original
+                  </button>
+                </div>
+              ) : null}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() =>
+                  downloadMarkdown(
+                    sections.map((s) => s.markdown),
+                    doc.title,
+                  )
+                }
+              >
                 <Download size={14} />
                 <span>.md</span>
               </Button>
@@ -412,6 +435,12 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
               ) : null}
             </div>
           </div>
+
+          {downloadError ? (
+            <p className={styles.downloadError} role="alert">
+              {downloadError}
+            </p>
+          ) : null}
 
           {viewMode === 'original' && doc.sourceType === 'pdf' ? (
             <OriginalPdfViewer doc={doc} />
@@ -447,21 +476,22 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
                 </aside>
               ) : null}
 
-              <div
-                ref={surfaceRef}
-                className={styles.surface}
-                onMouseOver={handleSurfaceMouseOver}
-                onMouseOut={handleSurfaceMouseOut}
-                onClick={handleSurfaceClick}
-              >
-                {activeSection ? (
-                  <MarkdownSection
-                    sectionId={activeSection.id}
-                    markdown={activeSection.markdown}
-                    assetUrls={assetUrls}
-                    rehypePlugins={rehypePlugins}
-                  />
-                ) : null}
+              <div className={styles.surface}>
+                <div
+                  ref={surfaceRef}
+                  onMouseOver={handleSurfaceMouseOver}
+                  onMouseOut={handleSurfaceMouseOut}
+                  onClick={handleSurfaceClick}
+                  onKeyDown={handleSurfaceKeyDown}
+                >
+                  {activeSection ? (
+                    <MarkdownSection
+                      sectionId={activeSection.id}
+                      markdown={activeSection.markdown}
+                      rehypePlugins={rehypePlugins}
+                    />
+                  ) : null}
+                </div>
 
                 {sections.length > 1 ? (
                   <nav className={styles.sectionNav} aria-label="Section navigation">

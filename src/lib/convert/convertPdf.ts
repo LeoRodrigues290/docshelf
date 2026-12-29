@@ -1,5 +1,5 @@
+import { openPdf } from '@/lib/pdf';
 import {
-  readFileAsArrayBuffer,
   stripExtension,
   type ConversionProgressCallback,
   type ConversionResult,
@@ -195,14 +195,7 @@ export async function convertPdfFile(
   onProgress?: ConversionProgressCallback,
 ): Promise<ConversionResult> {
   onProgress?.(0.05, 'Loading PDF engine');
-  const pdfjs = await import('pdfjs-dist');
-  pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-    'pdfjs-dist/build/pdf.worker.min.mjs',
-    import.meta.url,
-  ).toString();
-
-  const data = new Uint8Array(await readFileAsArrayBuffer(file));
-  const loadingTask = pdfjs.getDocument({ data });
+  const loadingTask = await openPdf(file);
   const pdfDoc = await loadingTask.promise;
 
   try {

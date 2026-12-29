@@ -151,3 +151,18 @@
 .prose mark[data-color='pink'] {
   background-color: var(--highlight-pink);
 }
+
+.missingImage {
+  display: block;
+  margin: 1em 0;
+  padding: 14px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-ui);
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.missingImage::before {
+  content: 'Image not available on this device yet';
+}

@@ -39,13 +39,14 @@
 .pages {
   display: flex;
   flex-direction: column;
-  align-items: center;
   gap: 16px;
   width: 100%;
   overflow-x: auto;
 }
 
 .pageCard {
+  /* Auto margins keep zoomed pages scrollable from their left edge. */
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
   align-items: center;

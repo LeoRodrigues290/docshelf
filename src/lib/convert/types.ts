@@ -21,7 +21,7 @@ export interface ConversionResult {
 
 export type ConversionProgressCallback = (fraction: number, stage: string) => void;
 
-export const MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
+export const MAX_FILE_SIZE_MB = 95;
 export const SUPPORTED_EXTENSIONS = new Set(['md', 'markdown', 'pdf', 'docx', 'epub']);
 
 export function detectSourceType(filename: string): SourceType | null {
