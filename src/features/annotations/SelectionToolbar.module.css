@@ -1,0 +1,113 @@
+.pencilWrap {
+  z-index: var(--z-floating);
+}
+
+.pencilBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-md);
+  transition:
+    transform var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+.pencilBtn:hover {
+  transform: scale(1.08);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: var(--accent);
+}
+
+.popover {
+  z-index: var(--z-floating);
+  width: min(340px, calc(100vw - 24px));
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.quote {
+  margin: 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg-surface);
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+  border-radius: 0 4px 4px 0;
+}
+
+.textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 76px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.formFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.formButtons {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.mobileBar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-sheet);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px calc(10px + var(--safe-bottom));
+  background: var(--bg-elevated);
+  border-top: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
+}
+
+.mobileSwatches {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mobileSwatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.16);
+  padding: 0;
+}

@@ -1,24 +1,34 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
   Download,
   FileEdit,
+  Highlighter,
   ListTree,
   X,
 } from 'lucide-react';
 import { Layout } from '@/app/Layout';
 import { Button } from '@/components/ui/Button';
+import { AnnotationsPanel } from '@/features/annotations/AnnotationsPanel';
+import { HighlightPopover } from '@/features/annotations/HighlightPopover';
+import { SelectionToolbar } from '@/features/annotations/SelectionToolbar';
+import { useIsTouchDevice, useTextSelection } from '@/hooks/useTextSelection';
+import { createRehypeHighlightsPlugin } from '@/lib/anchoring/rehypeHighlights';
 import {
+  createAnnotation,
+  deleteAnnotation,
   getDoc,
   getDocSections,
   getOriginalBlob,
   getProgress,
+  listAnnotationsByDoc,
   saveProgress,
+  updateAnnotation,
 } from '@/lib/db/repositories';
-import type { Doc, Section } from '@/lib/db/types';
+import type { Annotation, Doc, HighlightColor, Section, TextAnchor } from '@/lib/db/types';
 import { MarkdownSection } from './MarkdownSection';
 import { OriginalPdfViewer } from './OriginalPdfViewer';
 import { useDocAssets } from './useDocAssets';
@@ -30,18 +40,42 @@ interface ReaderPageProps {
 
 export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
   const { docId } = useParams<{ docId: string }>();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const isTouch = useIsTouchDevice();
 
   const [doc, setDoc] = useState<Doc | null>(null);
   const [sections, setSections] = useState<Section[]>([]);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'reader' | 'original'>('reader');
   const [tocOpen, setTocOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
-  const assetUrls = useDocAssets(docId);
+  const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
+  const [activeMarkEl, setActiveMarkEl] = useState<HTMLElement | null>(null);
+  const [pinnedPopover, setPinnedPopover] = useState(false);
+  const [pendingJumpId, setPendingJumpId] = useState<string | null>(null);
+
+  const hoverTimerRef = useRef<number | null>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const restoredOffsetRef = useRef<number | null>(null);
+
+  const assetUrls = useDocAssets(docId);
+
+  const { selection, clearSelection } = useTextSelection(
+    surfaceRef,
+    activeSectionId ?? undefined,
+    viewMode === 'reader' && !loading && !notFound,
+  );
+
+  const loadAnnotations = useCallback(async () => {
+    if (!docId) return;
+    const list = await listAnnotationsByDoc(docId);
+    setAnnotations(list);
+  }, [docId]);
 
   useEffect(() => {
     if (!docId) return;
@@ -49,31 +83,43 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
     setLoading(true);
     setNotFound(false);
 
-    void Promise.all([getDoc(docId), getDocSections(docId), getProgress(docId)]).then(
-      ([loadedDoc, loadedSections, prog]) => {
-        if (!active) return;
-        if (!loadedDoc) {
-          setNotFound(true);
-          setLoading(false);
-          return;
-        }
-        setDoc(loadedDoc);
-        setSections(loadedSections);
+    const paramSection = searchParams.get('section');
+    const paramAnnotation = searchParams.get('annotation');
 
-        const initialSection =
-          prog && loadedSections.some((s) => s.id === prog.sectionId)
+    void Promise.all([
+      getDoc(docId),
+      getDocSections(docId),
+      getProgress(docId),
+      listAnnotationsByDoc(docId),
+    ]).then(([loadedDoc, loadedSections, prog, loadedAnnotations]) => {
+      if (!active) return;
+      if (!loadedDoc) {
+        setNotFound(true);
+        setLoading(false);
+        return;
+      }
+      setDoc(loadedDoc);
+      setSections(loadedSections);
+      setAnnotations(loadedAnnotations);
+
+      const initialSection =
+        paramSection && loadedSections.some((s) => s.id === paramSection)
+          ? paramSection
+          : prog && loadedSections.some((s) => s.id === prog.sectionId)
             ? prog.sectionId
             : (loadedSections[0]?.id ?? null);
-        setActiveSectionId(initialSection);
-        restoredOffsetRef.current = prog?.offset ?? null;
-        setLoading(false);
-      },
-    );
+      setActiveSectionId(initialSection);
+      restoredOffsetRef.current = paramSection ? 0 : (prog?.offset ?? null);
+      if (paramAnnotation) {
+        setPendingJumpId(paramAnnotation);
+      }
+      setLoading(false);
+    });
 
     return () => {
       active = false;
     };
-  }, [docId]);
+  }, [docId, searchParams]);
 
   useEffect(() => {
     if (loading || restoredOffsetRef.current === null || viewMode !== 'reader') return;
@@ -84,6 +130,20 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
       window.scrollTo({ top: Math.round(scrollable * offset), behavior: 'auto' });
     }
   }, [loading, activeSectionId, viewMode]);
+
+  useEffect(() => {
+    if (!pendingJumpId || loading || viewMode !== 'reader') return;
+    const el = surfaceRef.current?.querySelector<HTMLElement>(
+      `mark[data-annotation-id="${CSS.escape(pendingJumpId)}"]`,
+    );
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      setActiveAnnotationId(pendingJumpId);
+      setActiveMarkEl(el);
+      setPinnedPopover(true);
+      setPendingJumpId(null);
+    }
+  }, [pendingJumpId, activeSectionId, loading, viewMode, annotations]);
 
   useEffect(() => {
     if (!docId || !activeSectionId || viewMode !== 'reader') return;
@@ -109,10 +169,28 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
   );
   const activeSection = activeIndex >= 0 ? sections[activeIndex] : sections[0];
 
+  const sectionAnnotations = useMemo(
+    () => annotations.filter((a) => a.sectionId === activeSection?.id),
+    [annotations, activeSection?.id],
+  );
+
+  const rehypePlugins = useMemo(
+    () => [createRehypeHighlightsPlugin(sectionAnnotations)],
+    [sectionAnnotations],
+  );
+
+  const activeAnnotation = useMemo(
+    () => annotations.find((a) => a.id === activeAnnotationId) ?? null,
+    [annotations, activeAnnotationId],
+  );
+
   const selectSection = useCallback(
     (sectionId: string) => {
       setActiveSectionId(sectionId);
       setTocOpen(false);
+      setActiveAnnotationId(null);
+      setActiveMarkEl(null);
+      setPinnedPopover(false);
       window.scrollTo({ top: 0, behavior: 'auto' });
       if (docId) {
         void saveProgress(docId, sectionId, 0);
@@ -120,6 +198,99 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
     },
     [docId],
   );
+
+  const handleSaveNewAnnotation = async (
+    anchor: TextAnchor,
+    note: string,
+    color: HighlightColor,
+  ) => {
+    if (!docId || !activeSection) return;
+    await createAnnotation({
+      docId,
+      sectionId: activeSection.id,
+      anchor,
+      note,
+      color,
+    });
+    await loadAnnotations();
+  };
+
+  const handleUpdateAnnotation = async (
+    id: string,
+    patch: { note: string; color: HighlightColor },
+  ) => {
+    await updateAnnotation(id, patch);
+    await loadAnnotations();
+  };
+
+  const handleDeleteAnnotation = async (id: string) => {
+    await deleteAnnotation(id);
+    if (activeAnnotationId === id) {
+      setActiveAnnotationId(null);
+      setActiveMarkEl(null);
+      setPinnedPopover(false);
+    }
+    await loadAnnotations();
+  };
+
+  const clearHoverTimer = () => {
+    if (hoverTimerRef.current !== null) {
+      window.clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    if (pinnedPopover || isTouch) return;
+    clearHoverTimer();
+    hoverTimerRef.current = window.setTimeout(() => {
+      setActiveAnnotationId(null);
+      setActiveMarkEl(null);
+    }, 160);
+  };
+
+  const handleSurfaceMouseOver = (e: MouseEvent<HTMLDivElement>) => {
+    if (isTouch || pinnedPopover) return;
+    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
+    if (!mark) return;
+    const id = mark.getAttribute('data-annotation-id');
+    if (!id) return;
+    clearHoverTimer();
+    setActiveAnnotationId(id);
+    setActiveMarkEl(mark);
+  };
+
+  const handleSurfaceMouseOut = (e: MouseEvent<HTMLDivElement>) => {
+    if (isTouch || pinnedPopover) return;
+    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
+    if (mark) {
+      scheduleHoverClose();
+    }
+  };
+
+  const handleSurfaceClick = (e: MouseEvent<HTMLDivElement>) => {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+    const mark = (e.target as HTMLElement).closest<HTMLElement>('mark[data-annotation-id]');
+    if (!mark) return;
+    const id = mark.getAttribute('data-annotation-id');
+    if (!id) return;
+    clearHoverTimer();
+    setActiveAnnotationId(id);
+    setActiveMarkEl(mark);
+    setPinnedPopover(true);
+  };
+
+  const handleJumpToAnnotation = (ann: Annotation) => {
+    setViewMode('reader');
+    if (ann.sectionId !== activeSection?.id) {
+      setActiveSectionId(ann.sectionId);
+    }
+    setPendingJumpId(ann.id);
+    if (window.innerWidth <= 1024) {
+      setPanelOpen(false);
+    }
+  };
 
   const handleDownloadOriginal = async () => {
     if (!doc) return;
@@ -180,6 +351,19 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
           title="Table of contents"
         >
           <ListTree size={18} />
+        </Button>
+      ) : null}
+
+      {viewMode === 'reader' ? (
+        <Button
+          variant={panelOpen ? 'secondary' : 'ghost'}
+          size="sm"
+          iconOnly
+          onClick={() => setPanelOpen((v) => !v)}
+          aria-label="Toggle annotations panel"
+          title={`Annotations (${annotations.length})`}
+        >
+          <Highlighter size={18} />
         </Button>
       ) : null}
 
@@ -263,12 +447,19 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
                 </aside>
               ) : null}
 
-              <div className={styles.surface}>
+              <div
+                ref={surfaceRef}
+                className={styles.surface}
+                onMouseOver={handleSurfaceMouseOver}
+                onMouseOut={handleSurfaceMouseOut}
+                onClick={handleSurfaceClick}
+              >
                 {activeSection ? (
                   <MarkdownSection
                     sectionId={activeSection.id}
                     markdown={activeSection.markdown}
                     assetUrls={assetUrls}
+                    rehypePlugins={rehypePlugins}
                   />
                 ) : null}
 
@@ -304,6 +495,39 @@ export function ReaderPage({ onOpenGlobalSearch }: ReaderPageProps) {
                   </nav>
                 ) : null}
               </div>
+
+              <AnnotationsPanel
+                open={panelOpen}
+                annotations={annotations}
+                sections={doc.sections}
+                onClose={() => setPanelOpen(false)}
+                onJump={handleJumpToAnnotation}
+                onDelete={handleDeleteAnnotation}
+              />
+
+              <SelectionToolbar
+                selection={selection}
+                isTouch={isTouch}
+                onSave={handleSaveNewAnnotation}
+                onDismiss={clearSelection}
+              />
+
+              <HighlightPopover
+                annotation={activeAnnotation}
+                anchorEl={activeMarkEl}
+                isTouch={isTouch}
+                pinned={pinnedPopover}
+                onPin={() => setPinnedPopover(true)}
+                onMouseEnter={clearHoverTimer}
+                onMouseLeave={scheduleHoverClose}
+                onClose={() => {
+                  setActiveAnnotationId(null);
+                  setActiveMarkEl(null);
+                  setPinnedPopover(false);
+                }}
+                onUpdate={handleUpdateAnnotation}
+                onDelete={handleDeleteAnnotation}
+              />
             </div>
           )}
         </div>

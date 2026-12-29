@@ -1,0 +1,30 @@
+.row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swatch {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 0, 0, 0.14);
+  padding: 0;
+  transition: transform var(--transition-fast), border-color var(--transition-fast);
+}
+
+.swatch:hover {
+  transform: scale(1.08);
+}
+
+.active {
+  border-color: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent);
+}
+
+@media (pointer: coarse) {
+  .swatch {
+    width: 34px;
+    height: 34px;
+  }
+}
