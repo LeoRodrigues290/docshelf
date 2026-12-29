@@ -309,8 +309,8 @@ export function LibraryPage() {
           <span className={styles.itemTitle}>{doc.title}</span>
           <span className={styles.itemMeta}>
             <span className={styles.badge}>{doc.sourceType.toUpperCase()}</span>
-            {doc.originalSize > 0 ? ` · ${formatBytes(doc.originalSize)}` : ''}
-            {` · ${formatDate(doc.updatedAt)}`}
+            {doc.originalSize > 0 ? `${formatBytes(doc.originalSize)} · ` : ''}
+            {formatDate(doc.updatedAt)}
           </span>
         </div>
       </div>
