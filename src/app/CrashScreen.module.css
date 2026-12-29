@@ -1,0 +1,40 @@
+.screen {
+  max-width: 460px;
+  margin: 18vh auto 0;
+  padding: 0 20px;
+  text-align: center;
+}
+
+.title {
+  margin: 0 0 10px;
+  font-size: 1.3rem;
+}
+
+.text {
+  margin: 0 0 22px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+.action {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding: 0 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+.action:hover {
+  background: var(--bg-hover);
+}
